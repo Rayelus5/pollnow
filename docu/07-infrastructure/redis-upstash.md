@@ -1,6 +1,6 @@
 ---
 title: Redis (Upstash)
-updated: 2026-05-22
+updated: 2026-12-03
 ---
 
 # Redis (Upstash)
@@ -40,5 +40,7 @@ refreshEventLikes(eventId)  // idem
 ## Notas de operación
 
 - Es una sola base Redis para rate limiting + contadores (clientes HTTP ligeros).
+- `blob-gc:cursor` (TTL 7 días): cursor de `list()` del cron `/api/cron/blob-gc`, para que
+  cada ejecución continúe donde se quedó la anterior. Sin Redis, cada ejecución empieza de cero.
 - TTL de contadores: 60s → en el listado público los conteos pueden ir hasta 60s desfasados
   (aceptable; la página de evento muestra valores frescos tras cada acción).

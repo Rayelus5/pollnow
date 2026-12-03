@@ -77,15 +77,3 @@ export async function searchImages(query: string): Promise<SearchImage[]> {
     const seen = new Set<string>();
     return merged.filter((m) => (seen.has(m.url) ? false : (seen.add(m.url), true))).slice(0, 20);
 }
-
-/** Hosts permitidos para re-alojar (evita SSRF: solo descargamos de nuestras fuentes). */
-export function isAllowedImageHost(rawUrl: string): boolean {
-    try {
-        const u = new URL(rawUrl);
-        if (u.protocol !== "https:") return false;
-        const host = u.hostname.toLowerCase();
-        return host.endsWith("pexels.com") || host.endsWith("wikimedia.org");
-    } catch {
-        return false;
-    }
-}

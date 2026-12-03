@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { rateLimit, getClientIp, tooManyRequests } from "@/lib/rate-limit-redis";
+import { prisma } from "@/lib/prisma";
+import { rateLimit, tooManyRequests } from "@/lib/rate-limit-redis";
 import { checkEventAccess } from "@/lib/event-access";
-import { storeParticipantImage } from "@/lib/participant-image";
+import { getPlanFromUser } from "@/lib/user-plan";
+import { ingestParticipantImage } from "@/lib/participant-image";
+import { ImageImportError } from "@/lib/image-url/errors";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 // Modelos gratuitos que corren en paralelo; p-image es de pago y sólo se usa como último recurso
 const FREE_MODELS = ["klein", "flux", "zimage"] as const;
@@ -76,48 +80,68 @@ async function raceModels(
 }
 
 export async function POST(req: Request) {
-    // La imagen se aloja en el Blob del evento, así que hace falta ser dueño/colaborador.
+    // Solo usuarios con sesión que gestionan los nominados del evento, y con un
+    // plan de pago (antes esta comprobación solo existía en el cliente).
     const session = await auth();
-    if (!session?.user?.id) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    const userId = session?.user?.id;
+    if (!userId) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
 
-    const rl = await rateLimit(`gen-image:user:${session.user.id}:${getClientIp(req)}`, 5);
+    const rl = await rateLimit(`gen-image:user:${userId}`, 5);
     if (!rl.allowed) return tooManyRequests(rl);
 
     if (!process.env.POLLINATIONS_API_KEY) {
         return NextResponse.json({ error: "POLLINATIONS_API_KEY no configurada." }, { status: 500 });
     }
 
-    const { prompt, seed, eventId } = await req.json();
+    const body = await req.json().catch(() => ({}));
+    const { prompt, seed } = body as { prompt?: unknown; seed?: unknown };
+    const eventId = typeof body?.eventId === "string" ? body.eventId : "";
 
     if (!prompt || typeof prompt !== "string") {
         return NextResponse.json({ error: "Prompt inválido." }, { status: 400 });
     }
-    if (!eventId || typeof eventId !== "string") {
-        return NextResponse.json({ error: "Falta el evento." }, { status: 400 });
-    }
-    const hasAccess = await checkEventAccess(eventId, session.user.id, "canManageNominees");
-    if (!hasAccess) return NextResponse.json({ error: "Sin permisos sobre este evento" }, { status: 403 });
+    if (!eventId) return NextResponse.json({ error: "Falta el evento." }, { status: 400 });
 
-    const resolvedSeed = seed ?? Math.floor(Math.random() * 10000);
+    const [hasAccess, user] = await Promise.all([
+        checkEventAccess(eventId, userId, "canManageNominees"),
+        prisma.user.findUnique({ where: { id: userId } }),
+    ]);
+    if (!hasAccess) return NextResponse.json({ error: "Sin permisos sobre este evento." }, { status: 403 });
+
+    // Misma regla que la UI (ParticipantForm: canUseAi = planSlug !== "free").
+    const plan = user ? await getPlanFromUser(user) : null;
+    if (!plan || plan.slug === "free") {
+        return NextResponse.json({ error: "La generación con IA requiere un plan de pago." }, { status: 403 });
+    }
+
+    const resolvedSeed = typeof seed === "number" ? seed : Math.floor(Math.random() * 10000);
 
     // 1. Lanzar los modelos gratuitos en paralelo — gana el primero que responda
-    let result = await raceModels(prompt, resolvedSeed, FREE_MODELS, process.env.POLLINATIONS_API_KEY);
+    let result = await raceModels(prompt.slice(0, 1000), resolvedSeed, FREE_MODELS, process.env.POLLINATIONS_API_KEY);
 
     // 2. Si todos los gratuitos fallan, intentar con el modelo de pago
     if (!result.ok) {
         console.warn("Todos los modelos gratuitos fallaron, intentando con p-image...");
-        result = await tryGenerate(prompt, resolvedSeed, PAID_FALLBACK, process.env.POLLINATIONS_API_KEY);
+        result = await tryGenerate(prompt.slice(0, 1000), resolvedSeed, PAID_FALLBACK, process.env.POLLINATIONS_API_KEY);
     }
 
-    if (result.ok) {
-        const { url } = await storeParticipantImage(eventId, Buffer.from(result.buffer));
+    if (!result.ok) {
+        console.error("Todos los modelos fallaron (incluido p-image).");
+        return NextResponse.json(
+            { error: "La generación de imágenes no está disponible ahora mismo." },
+            { status: 503 }
+        );
+    }
+
+    // 3. Guardar en nuestro Blob (antes se devolvía un data URI que acababa en la BD).
+    try {
+        const saved = await ingestParticipantImage({ bytes: Buffer.from(result.buffer) }, eventId);
         console.log(`Imagen generada con modelo: ${result.model}`);
-        return NextResponse.json({ imageUrl: url, model: result.model });
+        // `imageUrl` se mantiene por compatibilidad con clientes anteriores.
+        return NextResponse.json({ url: saved.url, imageUrl: saved.url, model: result.model });
+    } catch (e) {
+        if (e instanceof ImageImportError) return NextResponse.json(e.toJSON(), { status: e.status });
+        console.error("[generate-image] error al guardar:", e);
+        return NextResponse.json({ error: "Error al guardar la imagen." }, { status: 500 });
     }
-
-    console.error("Todos los modelos fallaron (incluido p-image).");
-    return NextResponse.json(
-        { error: "La generación de imágenes no está disponible ahora mismo." },
-        { status: 503 }
-    );
 }

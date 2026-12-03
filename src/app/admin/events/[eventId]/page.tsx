@@ -207,7 +207,7 @@ export default async function AdminEventDetailPage({ params }: { params: Promise
                                         <div key={p.id} className="px-6 py-3 flex items-center gap-3">
                                             <span className="text-xs font-mono text-gray-500 w-6 shrink-0">#{i + 1}</span>
                                             <div className="relative w-9 h-9 rounded-lg overflow-hidden bg-neutral-800 shrink-0">
-                                                {p.imageUrl ? <ImageWithSkeleton src={p.imageUrl} alt={p.name} className="w-full h-full object-cover" /> : null}
+                                                <ImageWithSkeleton src={p.imageUrl ?? ""} alt={p.name} spinner={false} sizes="36px" className="object-cover" />
                                             </div>
                                             <p className="text-white text-sm truncate flex-1">{p.name}</p>
                                             {p.topTier && (

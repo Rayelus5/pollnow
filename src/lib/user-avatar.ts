@@ -8,7 +8,7 @@
 
 import { put, del } from "@vercel/blob";
 import { optimizeToWebp } from "@/lib/participant-image";
-import { isBlobUrl } from "@/lib/drawing-storage";
+import { isOwnBlobUrl } from "@/lib/blob-store";
 
 export type StoredUserAvatar = { url: string };
 
@@ -35,7 +35,9 @@ export async function replaceUserAvatar(
     buffer: Buffer
 ): Promise<StoredUserAvatar> {
     const stored = await storeUserAvatar(userId, buffer);
-    if (oldImageUrl && isBlobUrl(oldImageUrl) && oldImageUrl !== stored.url) {
+    // Solo avatares propios de ESTE usuario (users/{userId}/): `User.image` puede
+    // contener cualquier URL y no debe provocar el borrado de blobs ajenos.
+    if (oldImageUrl && isOwnBlobUrl(oldImageUrl, `users/${userId}/`) && oldImageUrl !== stored.url) {
         try {
             await del(oldImageUrl);
         } catch (e) {

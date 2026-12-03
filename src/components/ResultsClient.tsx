@@ -107,11 +107,15 @@ export default function ResultsClient({
                                         animate={{ scale: 1, opacity: 0.6 }}
                                         transition={{ duration: 1.5 }}
                                         src={winnerImage}
-                                        alt="Winner Background"
+                                        alt=""
+                                        aria-hidden
                                         fill
                                         priority
                                         sizes="(min-width: 768px) 56rem, 100vw"
                                         unoptimized={winnerImage.startsWith("data:") || !isConfiguredImageHost(winnerImage)}
+                                        referrerPolicy="no-referrer"
+                                        // Fondo decorativo: si no carga, se oculta (sin icono roto).
+                                        onError={(e) => { e.currentTarget.style.display = "none"; }}
                                         className="object-cover group-hover:scale-105 transition-transform duration-[3s] ease-out"
                                     />
                                     <div className="absolute inset-0 bg-gradient-to-t from-black via-black/80 to-blue-950/30 mix-blend-multiply" />

@@ -13,7 +13,8 @@
     "db:studio": "npx dotenv -e .env prisma studio",
     "db:migrate": "npx dotenv -e .env prisma migrate dev",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "jest"
   },
   "dependencies": {
     "@auth/prisma-adapter": "^2.11.1",
@@ -55,6 +56,7 @@
     "stripe": "^20.0.0",
     "tailwind-merge": "^3.4.0",
     "three": "^0.181.2",
+    "undici": "^6.29.1",
     "use-debounce": "^10.0.6",
     "wouter": "^3.7.1",
     "zod": "^4.1.12"

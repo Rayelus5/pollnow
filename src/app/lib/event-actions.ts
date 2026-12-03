@@ -5,7 +5,8 @@ import { prisma } from "@/lib/prisma";
 import { revalidatePath, revalidateTag } from "next/cache";
 import { redirect } from "next/navigation";
 import { getPlanFromUser } from "@/lib/user-plan";
-import { collectEventBlobUrls, deleteBlobsBatched } from "@/lib/blob-cleanup";
+import { collectEventBlobUrls, deleteBlobsBatched, deleteParticipantBlobsIfUnreferenced } from "@/lib/blob-cleanup";
+import { validateParticipantImageForWrite } from "@/lib/participant-image-rules";
 import { pusherServer, eventChannel, PUSHER_EVENTS } from "@/lib/pusher";
 
 // ─── Helper: verifica acceso colaborador con permiso específico ───────────────
@@ -159,16 +160,21 @@ export async function rotateEventKey(eventId: string) {
 
 // --- PARTICIPANTES (CON LÍMITE Y SOPORTE COLABORADORES) ---
 
-export async function createEventParticipant(eventId: string, formData: FormData) {
+export type ParticipantActionResult = { ok: true } | { error: string };
+
+export async function createEventParticipant(eventId: string, formData: FormData): Promise<ParticipantActionResult> {
     const session = await auth();
-    if (!session?.user?.id) return;
+    if (!session?.user?.id) return { error: "No autorizado" };
 
     const hasAccess = await checkEventAccess(eventId, session.user.id, "canManageNominees");
-    if (!hasAccess) return;
+    if (!hasAccess) return { error: "Sin permisos" };
 
-    const name = formData.get('name') as string;
-    const imageUrl = formData.get('imageUrl') as string;
-    if (!name) return;
+    const name = String(formData.get('name') ?? '').trim();
+    if (!name) return { error: "El nombre es obligatorio" };
+
+    // La imagen debe venir ya importada a nuestro Blob (/api/participant-image/import).
+    const image = validateParticipantImageForWrite(formData.get('imageUrl') as string | null, eventId, null);
+    if (!image.ok) return { error: image.error };
 
     // Obtener el plan del dueño del evento (no del colaborador) y el conteo
     // de participantes en una sola query con _count.
@@ -180,7 +186,7 @@ export async function createEventParticipant(eventId: string, formData: FormData
             _count: { select: { participants: true } },
         },
     });
-    if (!event) return;
+    if (!event) return { error: "Evento no encontrado" };
 
     const plan = await getPlanFromUser(event.user);
 
@@ -189,8 +195,7 @@ export async function createEventParticipant(eventId: string, formData: FormData
         event.mode === "TIERLIST" ? plan.limits.tierlistMaxOptions : plan.limits.participantsPerEvent;
 
     if (event._count.participants >= participantLimit) {
-        console.error("Límite de participantes alcanzado");
-        return;
+        return { error: `Has alcanzado el límite de ${participantLimit} nominados.` };
     }
 
     // Orden = al final de la lista (max + 1) para mantener orden estable de inserción.
@@ -201,35 +206,59 @@ export async function createEventParticipant(eventId: string, formData: FormData
     });
     const order = (last?.order ?? -1) + 1;
 
-    await prisma.participant.create({ data: { name, imageUrl, eventId, order } });
+    await prisma.participant.create({ data: { name, imageUrl: image.value, eventId, order } });
     revalidatePath(`/dashboard/event/${eventId}`);
     await triggerDataChanged(eventId, session.user.id, "participants");
+    return { ok: true };
 }
 
-export async function updateEventParticipant(participantId: string, eventId: string, formData: FormData) {
+export async function updateEventParticipant(participantId: string, eventId: string, formData: FormData): Promise<ParticipantActionResult> {
     const session = await auth();
-    if (!session?.user?.id) return;
+    if (!session?.user?.id) return { error: "No autorizado" };
 
     const hasAccess = await checkEventAccess(eventId, session.user.id, "canManageNominees");
-    if (!hasAccess) return;
+    if (!hasAccess) return { error: "Sin permisos" };
 
-    const name = formData.get('name') as string;
-    const imageUrl = formData.get('imageUrl') as string;
-    await prisma.participant.update({ where: { id: participantId }, data: { name, imageUrl } });
+    // El nominado debe pertenecer a ESTE evento (evita editar nominados ajenos).
+    const current = await prisma.participant.findFirst({
+        where: { id: participantId, eventId },
+        select: { imageUrl: true },
+    });
+    if (!current) return { error: "Nominado no encontrado" };
+
+    const name = String(formData.get('name') ?? '').trim();
+    if (!name) return { error: "El nombre es obligatorio" };
+
+    const image = validateParticipantImageForWrite(formData.get('imageUrl') as string | null, eventId, current.imageUrl);
+    if (!image.ok) return { error: image.error };
+
+    await prisma.participant.update({ where: { id: participantId, eventId }, data: { name, imageUrl: image.value } });
+    if (current.imageUrl !== image.value) {
+        await deleteParticipantBlobsIfUnreferenced([current.imageUrl], eventId);
+    }
     revalidatePath(`/dashboard/event/${eventId}`);
     await triggerDataChanged(eventId, session.user.id, "participants");
+    return { ok: true };
 }
 
-export async function deleteEventParticipant(participantId: string, eventId: string) {
+export async function deleteEventParticipant(participantId: string, eventId: string): Promise<ParticipantActionResult> {
     const session = await auth();
-    if (!session?.user?.id) return;
+    if (!session?.user?.id) return { error: "No autorizado" };
 
     const hasAccess = await checkEventAccess(eventId, session.user.id, "canManageNominees");
-    if (!hasAccess) return;
+    if (!hasAccess) return { error: "Sin permisos" };
 
-    await prisma.participant.delete({ where: { id: participantId } });
+    const current = await prisma.participant.findFirst({
+        where: { id: participantId, eventId },
+        select: { imageUrl: true },
+    });
+    if (!current) return { error: "Nominado no encontrado" };
+
+    await prisma.participant.delete({ where: { id: participantId, eventId } });
+    await deleteParticipantBlobsIfUnreferenced([current.imageUrl], eventId);
     revalidatePath(`/dashboard/event/${eventId}`);
     await triggerDataChanged(eventId, session.user.id, "participants");
+    return { ok: true };
 }
 
 // Reordenar nominados (drag & drop). Recibe los ids con su nuevo `order`.
@@ -240,12 +269,11 @@ export async function reorderParticipants(items: { id: string; order: number }[]
     const hasAccess = await checkEventAccess(eventId, session.user.id, "canManageNominees");
     if (!hasAccess) return { error: "Sin permisos" };
 
+    // updateMany con filtro por eventId: ids de otros eventos no se tocan.
     await prisma.$transaction(
         items.map((it) =>
-            prisma.participant.update({
-                where: { id: it.id },
-                // El filtro por eventId en el where compuesto no es posible aquí (id es único),
-                // pero el acceso ya está verificado sobre el evento.
+            prisma.participant.updateMany({
+                where: { id: it.id, eventId },
                 data: { order: it.order },
             })
         )
@@ -266,10 +294,16 @@ export async function deleteManyParticipants(ids: string[], eventId: string) {
 
     if (!ids.length) return { deleted: 0 };
 
+    const doomed = await prisma.participant.findMany({
+        where: { id: { in: ids }, eventId },
+        select: { imageUrl: true },
+    });
+
     const res = await prisma.participant.deleteMany({
         where: { id: { in: ids }, eventId },
     });
 
+    await deleteParticipantBlobsIfUnreferenced(doomed.map((d) => d.imageUrl), eventId);
     revalidatePath(`/dashboard/event/${eventId}`);
     await triggerDataChanged(eventId, session.user.id, "participants");
     return { deleted: res.count };

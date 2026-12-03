@@ -1,6 +1,6 @@
 ---
 title: Rate limiting
-updated: 2026-09-30
+updated: 2026-12-03
 ---
 
 # Rate limiting (Upstash)
@@ -37,7 +37,7 @@ Retry-After: <segundos>   (solo en 429)
 
 | Ruta | Clave | Límite (por 60s) |
 |------|-------|------------------|
-| `/api/generate-image` | user | 5 (requiere sesión + permiso sobre el evento) |
+| `/api/generate-image` | user | 5 (requiere sesión, permiso sobre el evento y plan de pago) |
 | `/api/drawing/upload` | ip | 5 |
 | `/api/admin/send-email` | user | 5 |
 | `/api/polls` (crear) | ip | 10 |
@@ -47,10 +47,10 @@ Retry-After: <segundos>   (solo en 429)
 | `/api/polls/[id]/vote` | ip | 15 |
 | `/api/tierlist-votes` | ip | 15 |
 | `/api/preguntas-votes` | ip | 15 |
-| `/api/participant-image/rehost` | user+ip | 15 |
 | `/api/participant-image/upload` | user+ip | 15 |
 | `/api/chat` | ip | 15 |
 | `/api/events/[id]/vote` | user | 20 |
+| `/api/participant-image/import` | user | 20 (+ 300 / 24h) |
 | `/api/collaborators/respond` | ip | 20 |
 | `/api/collaborators/[eventId]` (DELETE) | ip | 20 |
 | `/api/search-images` | user | 20 |
@@ -66,8 +66,8 @@ Retry-After: <segundos>   (solo en 429)
 | `/api/collaborators/[eventId]` (GET) | ip | 60 |
 
 `/api/drawing/batch` y `/api/drawing/results` son lecturas sin rate limit. Los **crons**
-(`/api/cron/*`) y el **webhook de Stripe** están exentos (se validan por `CRON_SECRET` y por
-firma respectivamente).
+(`/api/cron/*`), `/api/admin/repair-participant-images` y el **webhook de Stripe** están
+exentos (se validan por `CRON_SECRET` y por firma respectivamente).
 
 ### Server Actions con ventana propia
 
@@ -76,6 +76,11 @@ Algunas Server Actions usan el mismo `rateLimit()` con ventanas distintas a 60s:
 | Acción | Clave | Límite |
 |--------|-------|--------|
 | `submitBugReport` (Bug Bounty) | `bug-report:<userId>` | **3 / 24h** |
+| `bulkCreateParticipants` (importar imágenes del CSV) | `img-import:bulk:<userId>` | **3 / 10 min** |
+
+`/api/participant-image/import` combina dos ventanas por usuario (no por IP):
+`img-import:<userId>` (20 / 60s) e `img-import:day:<userId>` (300 / 24h). Si se supera la
+del CSV, los nominados se crean igualmente, sin imagen, y se avisa en el resultado.
 
 ## Configuración
 

@@ -101,7 +101,11 @@ function DrawingPhase({ event, alreadySubmitted, myImageUrl }: { event: EventInf
                 <div className="w-14 h-14 rounded-full bg-green-500/15 flex items-center justify-center mx-auto mb-4 text-green-400"><Check size={28} /></div>
                 <h2 className="text-xl font-bold mb-1">¡Dibujo enviado!</h2>
                 <p className="text-sm text-gray-400 mb-4">Cuando termine la fase de dibujo empezará la votación.</p>
-                {savedUrl && <img src={savedUrl} alt="Tu dibujo" className="rounded-xl border-2 border-white/10 mx-auto max-w-xs w-full" />}
+                {savedUrl && (
+                    <div className="relative rounded-xl overflow-hidden border-2 border-white/10 mx-auto max-w-xs w-full aspect-[3/2] bg-white">
+                        <ImageWithSkeleton src={savedUrl} alt="Tu dibujo" loading="eager" skeletonClassName="bg-neutral-300" className="object-contain" sizes="320px" />
+                    </div>
+                )}
             </div>
         );
     }

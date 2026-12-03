@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { FileSpreadsheet, X, Upload, Download, AlertCircle, CheckCircle2, XCircle, RefreshCw, Import } from "lucide-react";
+import { FileSpreadsheet, X, Upload, Download, AlertCircle, AlertTriangle, CheckCircle2, XCircle, RefreshCw, Import } from "lucide-react";
 import type { BulkImportResult } from "@/app/lib/csv-actions";
 
 // Resultado de parsear una fila del CSV.
@@ -143,10 +143,20 @@ export default function CsvManagerModal({
         setImporting(true);
         // Solo enviamos las filas que caben dentro del límite del plan; el resto
         // se avisa antes de importar (el servidor también lo aplica como salvaguarda).
-        const res = await config.onImport(validRows.slice(0, willImport).map((r) => r.data));
-        setResult(res);
-        setImporting(false);
-        if (res.created > 0) onImported?.();
+        try {
+            const res = await config.onImport(validRows.slice(0, willImport).map((r) => r.data));
+            setResult(res);
+            if (res.created > 0) onImported?.();
+        } catch {
+            // p. ej. la función serverless se cortó: puede que parte de las filas sí se crearan.
+            setResult({
+                created: 0,
+                errors: [{ row: 0, value: "", reason: "La importación no terminó. Recarga la página para ver qué se ha creado antes de reintentar." }],
+            });
+            onImported?.();
+        } finally {
+            setImporting(false);
+        }
     }
 
     function resetFile() {
@@ -227,6 +237,20 @@ export default function CsvManagerModal({
                                                 <span className="font-mono text-gray-500 shrink-0">F{err.row}</span>
                                                 <span className="text-gray-300 truncate flex-1">{err.value || "—"}</span>
                                                 <span className="text-red-400 shrink-0 text-right ml-2">{err.reason}</span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                            {result.warnings && result.warnings.length > 0 && (
+                                <div className="space-y-1.5">
+                                    <p className="text-xs font-semibold text-amber-400 flex items-center gap-1.5"><AlertTriangle size={12} /> {result.warnings.length} nominado(s) creado(s) sin imagen:</p>
+                                    <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+                                        {result.warnings.map((w, i) => (
+                                            <div key={i} className="flex items-start gap-2 px-3 py-2 bg-amber-500/5 border border-amber-500/15 rounded-lg text-xs">
+                                                <span className="font-mono text-gray-500 shrink-0">F{w.row}</span>
+                                                <span className="text-gray-300 truncate flex-1">{w.value || "—"}</span>
+                                                <span className="text-amber-400/90 text-right ml-2 max-w-[60%]">{w.reason}</span>
                                             </div>
                                         ))}
                                     </div>
