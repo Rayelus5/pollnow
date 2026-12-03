@@ -52,7 +52,7 @@ exponen al cliente.
 
 | Variable | Uso |
 |----------|-----|
-| `BLOB_READ_WRITE_TOKEN` | Subida/borrado de dibujos (modo DIBUJO) e imágenes de nominados re-alojadas. En Vercel se autoconfigura al crear un store Blob; en local cópiala del dashboard. |
+| `BLOB_READ_WRITE_TOKEN` | Subida/borrado de dibujos (modo DIBUJO), avatares de usuario e imágenes de nominados (enlace pegado, subida manual, IA, "Buscar en internet" y CSV: todas se importan, optimizan a WebP y suben a Blob). En Vercel se autoconfigura al crear un store Blob; en local cópiala del dashboard. |
 | `BLOB_PUBLIC_HOST` | **Opcional.** Host público del store (p. ej. `abc123.public.blob.vercel-storage.com`). Por defecto se deriva del token; defínelo solo si el servidor registra que el host de Blob no coincide. Se usa para aceptar únicamente URLs de **nuestro** store como imagen de nominado y al borrar blobs. |
 
 Ver [event-modes.md](../04-subsystems/event-modes.md) (almacenamiento y limpieza de blobs).
@@ -65,6 +65,18 @@ Ver [event-modes.md](../04-subsystems/event-modes.md) (almacenamiento y limpieza
 | `GEMINI_API_KEY` | Chatbot (Google Generative AI) |
 | `POLLINATIONS_API_KEY` | Generación de imágenes (IA) |
 | `PEXELS_API_KEY` | Búsqueda de imágenes de nominados ("Buscar en internet"). Opcional: sin ella solo se usan resultados de Wikimedia. |
+
+## Notificaciones (Telegram) — **nuevo**
+
+| Variable | Uso |
+|----------|-----|
+| `TELEGRAM_BOT_TOKEN` | Token del bot de Telegram (BotFather). Sin ella, las notificaciones se desactivan silenciosamente (fail-open). |
+| `TELEGRAM_ADMIN_CHAT_ID` | Chat/grupo donde el bot envía todos los avisos al admin. |
+
+Avisa en tiempo real de: registro de usuario (con IP), evento creado, solicitud de
+publicación, reporte de contenido, bug report, tickets/mensajes de soporte, y "hitos" de
+votación (umbrales de votos por evento, para no saturar el chat con un aviso por voto). Ver
+`src/lib/telegram.ts` y `src/lib/vote-milestones.ts`.
 
 ## Otras
 

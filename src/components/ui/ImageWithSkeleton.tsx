@@ -1,12 +1,16 @@
 "use client";
 
 import { useState, useCallback, type ReactNode } from "react";
+import Image, { type ImageProps } from "next/image";
 import { clsx } from "clsx";
 import { Ring } from "ldrs/react";
 import "ldrs/react/Ring.css";
+import { isConfiguredImageHost } from "@/lib/image-hosts";
 import ImageFallback from "@/components/ui/ImageFallback";
 
-type Props = React.ImgHTMLAttributes<HTMLImageElement> & {
+type Props = Omit<ImageProps, "fill" | "alt" | "src"> & {
+    src: string;
+    alt?: string;
     skeletonClassName?: string;
     /** Qué mostrar si la imagen falla o `src` está vacío. Por defecto, <ImageFallback/>. */
     fallback?: ReactNode;
@@ -17,13 +21,21 @@ type Props = React.ImgHTMLAttributes<HTMLImageElement> & {
 };
 
 /**
- * <img> con animación de carga: muestra un skeleton con spinner Ring mientras
- * la imagen no ha cargado, luego hace fade-in. Si falla (o no hay `src`),
- * muestra un fallback (icono ImageOff proporcional). Maneja correctamente
- * imágenes cacheadas comprobando img.complete en el momento de montaje.
+ * Imagen optimizada (next/image, `fill`) con animación de carga: muestra un
+ * skeleton con spinner Ring mientras la imagen no ha cargado, luego hace
+ * fade-in. Si falla (o no hay `src`) muestra un fallback (icono ImageOff
+ * proporcional). Maneja correctamente imágenes cacheadas comprobando
+ * img.complete en el montaje, y se reinicia al cambiar `src`.
  *
- * IMPORTANTE: debe usarse dentro de un contenedor posicionado
- * (`relative`/`absolute`), ya que el skeleton se renderiza con `absolute inset-0`.
+ * IMPORTANTE: debe usarse dentro de un contenedor posicionado y con tamaño
+ * (`relative` + alto explícito o `aspect-*`), ya que tanto el skeleton como
+ * la imagen (`fill`) se renderizan con `absolute inset-0`.
+ *
+ * Las imágenes legacy guardadas como data-URI, o cualquier URL externa pegada
+ * por el usuario cuyo dominio no esté en `images.remotePatterns`
+ * (src/lib/image-hosts.ts), se sirven con `unoptimized` — si no, next/image
+ * lanza un error duro ("hostname is not configured") en vez de solo perder la
+ * optimización para esa imagen.
  */
 export default function ImageWithSkeleton(props: Props) {
     const { src, fallback, fallbackClassName, skeletonClassName } = props;
@@ -31,7 +43,7 @@ export default function ImageWithSkeleton(props: Props) {
         return <>{fallback ?? <ImageFallback className={fallbackClassName ?? skeletonClassName} />}</>;
     }
     // Remontar al cambiar `src`: resetea los estados loaded/error de la imagen anterior.
-    return <ImageWithSkeletonInner key={String(src)} {...props} />;
+    return <ImageWithSkeletonInner key={src} {...props} />;
 }
 
 function ImageWithSkeletonInner({
@@ -43,6 +55,9 @@ function ImageWithSkeletonInner({
     onLoad,
     onError,
     alt = "",
+    sizes = "(min-width: 768px) 25vw, 45vw",
+    src,
+    unoptimized,
     ...rest
 }: Props) {
     const [loaded, setLoaded] = useState(false);
@@ -60,6 +75,8 @@ function ImageWithSkeletonInner({
         }
     }, []);
 
+    const needsUnoptimized = src.startsWith("data:") || !isConfiguredImageHost(src);
+
     return (
         <>
             {error && (fallback ?? <ImageFallback className={fallbackClassName ?? skeletonClassName} />)}
@@ -76,15 +93,17 @@ function ImageWithSkeletonInner({
                 </div>
             )}
 
-            <img
+            <Image
+                // Enlaces heredados de terceros (sin optimizar): sin Referer evita
+                // bloqueos anti-hotlink de algunos hosts.
                 referrerPolicy="no-referrer"
-                loading="lazy"
-                decoding="async"
                 {...rest}
                 ref={imgRef}
+                src={src}
                 alt={alt}
-                // Si falla, la <img> se queda (invisible) para conservar el layout cuando
-                // es ella la que define el tamaño (p. ej. `aspect-[3/2]`).
+                fill
+                sizes={sizes}
+                unoptimized={unoptimized ?? needsUnoptimized}
                 aria-hidden={error || undefined}
                 className={clsx(
                     className,

@@ -70,15 +70,25 @@ Reacciones con score denormalizado y atómico:
 
 **Resultados:** top 100 por `score` (índice `[eventId, score]`) con podio + galería; confeti.
 
-## Almacenamiento de imágenes (Vercel Blob)
+## Almacenamiento e imágenes de nominados (Vercel Blob + optimización WebP)
 
-Los dibujos y **todas** las imágenes de nominados (ver "Imágenes de nominados") se guardan en
-**Vercel Blob** bajo `events/{eventId}/...`, no en la BD.
+Los dibujos y **todas** las imágenes de nominados (enlace pegado, archivo, IA, "Buscar en
+internet" y CSV) se guardan en **Vercel Blob** bajo `events/{eventId}/...`, no en la BD. Antes,
+los modos Manual e IA guardaban la imagen como **base64 directamente en `Participant.imageUrl`**,
+lo que inflaba el HTML servido en cada carga de las páginas de voto (`force-dynamic`, sin caché)
+y disparaba el "Fast Origin Transfer" de Vercel con tráfico alto; y los enlaces pegados (Google
+Fotos, Imgur, consola de Cloudinary…) se guardaban tal cual y se veían rotos.
 
+- `src/lib/participant-image.ts` — capa única de importación + optimización + subida para
+  nominados: `ingestParticipantImage` (ver "Imágenes de nominados"), `storeParticipantImage`
+  (bytes ya recibidos, p. ej. `/api/participant-image/upload`) y `optimizeToWebp` (sharp:
+  máx. 800px + WebP 82, usado por los avatares de `src/lib/user-avatar.ts`). Cache de 1 año en
+  Blob (la key es un uuid único).
 - `src/lib/blob-store.ts` — `ownBlobHost()` / `isOwnBlobUrl(url, prefijo?)`: solo se consideran
   propias las URLs de **nuestro** store (host derivado de `BLOB_READ_WRITE_TOKEN`, o
   `BLOB_PUBLIC_HOST`). Antes bastaba con contener `.blob.vercel-storage.com`.
-- `src/lib/drawing-storage.ts` — `putDrawing`, `deleteDrawing` (acepta lote), `isBlobUrl`.
+- `src/lib/drawing-storage.ts` — equivalente para dibujos: `putDrawing`, `deleteDrawing`
+  (acepta lote), `isBlobUrl`.
 - `src/lib/blob-cleanup.ts` — al borrar evento/usuario se recogen las URLs **antes** del
   cascade y se borran los blobs (best-effort), **solo** si están bajo `events/{eventId}/` del
   propio evento (un nominado no puede provocar el borrado de blobs de otro evento). Cubre
@@ -120,8 +130,8 @@ En el formulario (`ParticipantList.tsx`) la importación se lanza al pegar, puls
 salir del campo, con estados *Importando… / ✓ Importada desde Google Fotos / error + pista*.
 Los archivos se reducen en el navegador a ≤1600px WebP (`client-resize.ts`) para no superar
 el límite de 4.5MB de Vercel. El CSV (`bulkCreateParticipants`) importa las imágenes tras crear
-las filas (concurrencia 4, 45s); las que fallan se listan como avisos y el nominado queda sin
-imagen.
+las filas (concurrencia 4; no se empiezan importaciones tras 30s y ninguna pasa de 40s, dentro
+del `maxDuration` de 60s); las que fallan se listan como avisos y el nominado queda sin imagen.
 
 **Buscar en internet:** `src/lib/image-search.ts` agrega **Pexels** (`PEXELS_API_KEY`) +
 **Wikimedia Commons** (sin clave), hasta 20 resultados; al elegir una se importa igual.
@@ -130,8 +140,6 @@ imagen.
 pago; guarda el resultado en Blob y devuelve `{ url }` (antes devolvía un data URI que acababa
 en la BD).
 
-**Imagen rota:** `ImageWithSkeleton` muestra `ImageFallback` (icono `ImageOff` proporcional al
-contenedor), se reinicia al cambiar `src` y usa `referrerPolicy="no-referrer"`.
 
 **Datos heredados:** `scripts/repair-participant-images.mjs` recorre
 `POST /api/admin/repair-participant-images` (Bearer `CRON_SECRET`). Por defecto es un
@@ -145,6 +153,28 @@ Los borrados de blobs (editar/borrar nominado, borrar evento, cron GC) comprueba
 npx dotenv -e .env -- node scripts/repair-participant-images.mjs --base https://pollnow.es
 npx dotenv -e .env -- node scripts/repair-participant-images.mjs --base https://pollnow.es --apply
 ```
+
+### Presentación: `next/image`
+
+`src/components/ui/ImageWithSkeleton.tsx` usa `next/image` (`fill` + `sizes`) en vez de un
+`<img>` plano, con skeleton/fade-in propio. Esto activa `srcset` responsivo, negociación
+automática AVIF/WebP y caché en el edge de Vercel Image Optimization (no cuenta como "Fast
+Origin Transfer", a diferencia del HTML generado por SSR). El dominio de Blob
+(`*.public.blob.vercel-storage.com`) está whitelisted en `next.config.ts`
+(`images.remotePatterns`, desde `src/lib/image-hosts.ts`). Las imágenes legacy en base64
+(`data:...`) o de hosts no configurados se sirven con `unoptimized` para no romper el render.
+Si una imagen falla (o no hay `src`) se muestra `ImageFallback` (icono `ImageOff` proporcional
+al contenedor); el componente se reinicia al cambiar `src`.
+
+### Migración de imágenes legacy (herramienta de admin)
+
+En `/dashboard/event/[id]` → pestaña **Nominados**, los usuarios con `role === "ADMIN"` ven un
+botón **"Optimizar todas las imágenes"**. Detecta los nominados cuya imagen no sea ya un blob
+WebP (base64, URL externa o blob antiguo sin comprimir) y llama, con concurrencia limitada (3
+a la vez), a `POST /api/dashboard/event/[id]/participants/[participantId]/optimize-image`, que
+re-importa la imagen actual con `ingestParticipantImage` (mismo importador anti-SSRF), actualiza
+`Participant.imageUrl` y borra el blob anterior solo si ya nadie lo usa. Pensado para migrar en
+caliente un evento concreto; para todos los eventos, usar el script de reparación de arriba.
 
 ## Nominados: gestión y orden (v3.2)
 
@@ -170,6 +200,8 @@ POST /api/drawing/react               LIKE/DISLIKE/SUPERLIKE (score atómico)
 GET  /api/drawing/results             top 100 por score
 GET  /api/search-images               Pexels + Wikimedia (auth)
 POST /api/participant-image/import    importa URL / data URI / archivo a Blob (auth + canManageNominees)
+POST /api/participant-image/upload    sube un archivo ya elegido a Blob (auth + canManageNominees)
+POST /api/dashboard/event/[id]/participants/[participantId]/optimize-image  re-optimiza la imagen de un nominado (ADMIN)
 POST /api/generate-image              imagen IA → Blob (auth + plan de pago)
 POST /api/admin/repair-participant-images  reparación de imágenes heredadas (CRON_SECRET, dry-run)
 GET  /api/cron/drawing-phases         avance de fase por fecha (CRON_SECRET)

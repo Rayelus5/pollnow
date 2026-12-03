@@ -113,7 +113,7 @@ export default async function ReviewDetailPage({ params }: { params: Promise<{ e
                         <div className="flex flex-wrap gap-2">
                             {event.participants.map(p => (
                                 <div key={p.id} className="px-3 py-1.5 bg-black/30 rounded-full border-2 border-white/5 text-xs text-gray-300 flex items-center gap-2">
-                                    {p.imageUrl && <div className="w-4 h-4 rounded-full bg-gray-700 overflow-hidden relative"><ImageWithSkeleton src={p.imageUrl} alt="" spinner={false} skeletonClassName="bg-gray-700" className="w-full h-full object-cover" /></div>}
+                                    {p.imageUrl && <div className="w-4 h-4 rounded-full bg-gray-700 overflow-hidden relative"><ImageWithSkeleton src={p.imageUrl} alt="" spinner={false} skeletonClassName="bg-gray-700" sizes="16px" className="object-cover" /></div>}
                                     {p.name}
                                 </div>
                             ))}

@@ -23,11 +23,11 @@ export type ProcessedImage = {
 const PASSTHROUGH: SniffedImageType[] = ["jpeg", "png", "gif", "webp", "avif"];
 const EXT: Record<string, string> = { jpeg: "jpg", png: "png", gif: "gif", webp: "webp", avif: "avif" };
 
-type SharpFn = typeof import("sharp");
+type SharpFn = typeof import("sharp").default;
 let sharpPromise: Promise<SharpFn | null> | null = null;
 function loadSharp(): Promise<SharpFn | null> {
     sharpPromise ??= import("sharp")
-        .then((m) => (m.default ?? m) as SharpFn)
+        .then((m) => (m.default ?? (m as unknown as SharpFn)))
         .catch((e) => {
             console.error("[image-process] sharp no disponible; se guardará el original:", e);
             return null;

@@ -137,7 +137,8 @@ export async function POST(req: Request) {
     try {
         const saved = await ingestParticipantImage({ bytes: Buffer.from(result.buffer) }, eventId);
         console.log(`Imagen generada con modelo: ${result.model}`);
-        return NextResponse.json({ url: saved.url, model: result.model });
+        // `imageUrl` se mantiene por compatibilidad con clientes anteriores.
+        return NextResponse.json({ url: saved.url, imageUrl: saved.url, model: result.model });
     } catch (e) {
         if (e instanceof ImageImportError) return NextResponse.json(e.toJSON(), { status: e.status });
         console.error("[generate-image] error al guardar:", e);

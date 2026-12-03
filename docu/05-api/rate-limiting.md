@@ -37,15 +37,17 @@ Retry-After: <segundos>   (solo en 429)
 
 | Ruta | Clave | Límite (por 60s) |
 |------|-------|------------------|
-| `/api/generate-image` | user (requiere sesión) | 5 |
+| `/api/generate-image` | user | 5 (requiere sesión, permiso sobre el evento y plan de pago) |
 | `/api/drawing/upload` | ip | 5 |
 | `/api/admin/send-email` | user | 5 |
 | `/api/polls` (crear) | ip | 10 |
 | `/api/collaborators/invite` | ip | 10 |
+| `/api/user-avatar/upload` | user+ip | 10 |
 | `/api/events/[id]/like` | user | 15 |
 | `/api/polls/[id]/vote` | ip | 15 |
 | `/api/tierlist-votes` | ip | 15 |
 | `/api/preguntas-votes` | ip | 15 |
+| `/api/participant-image/upload` | user+ip | 15 |
 | `/api/chat` | ip | 15 |
 | `/api/events/[id]/vote` | user | 20 |
 | `/api/participant-image/import` | user | 20 (+ 300 / 24h) |

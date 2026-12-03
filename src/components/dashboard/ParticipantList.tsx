@@ -19,7 +19,7 @@ import {
     Lock, Star, Crown, ChevronLeft, ChevronRight, Sparkles,
     RefreshCw, User, Link2, AlertCircle, FileSpreadsheet,
     Download, CheckCircle2, XCircle, GripVertical, Check, AlertTriangle, CheckCheck,
-    ClipboardPaste, ArrowDownUp
+    ClipboardPaste, ArrowDownUp, ImageDown
 } from "lucide-react";
 import { useFormStatus } from 'react-dom';
 import Link from "next/link";
@@ -316,7 +316,7 @@ function ImagePreview({
                     </div>
                 ) : image ? (
                     <>
-                        <ImageWithSkeleton src={image} alt="Vista previa" className="w-full h-full object-cover" skeletonClassName="bg-gray-900" />
+                        <ImageWithSkeleton src={image} alt="Vista previa" className="object-cover" skeletonClassName="bg-gray-900" sizes="80px" />
                         {/* Overlay actions */}
                         {isAi && onRegenerate ? (
                             <button
@@ -840,7 +840,7 @@ function ParticipantForm({
                             disabled={isImporting}
                             className="text-[10px] text-gray-500 hover:text-gray-300 transition-colors cursor-pointer disabled:opacity-40"
                         >
-                            Subir foto
+                            {importState.status === "loading" && importState.what === "file" ? "Subiendo..." : "Subir foto"}
                         </button>
                     )}
                     {isAi && image && !isGenerating && (
@@ -1028,7 +1028,7 @@ function CompactSortableCard({ p }: { p: Participant }) {
         >
             <div className="relative w-full aspect-square bg-neutral-800">
                 {p.imageUrl ? (
-                    <ImageWithSkeleton src={p.imageUrl} alt={p.name} className="w-full h-full object-cover pointer-events-none" />
+                    <ImageWithSkeleton src={p.imageUrl} alt={p.name} className="object-cover pointer-events-none" sizes="(min-width: 1024px) 12vw, (min-width: 640px) 20vw, 30vw" />
                 ) : (
                     <div className="w-full h-full flex items-center justify-center text-gray-600 font-bold text-lg">
                         {p.name.substring(0, 2).toUpperCase()}
@@ -1069,7 +1069,7 @@ function SortableCard({
         >
             <div className={`relative w-full ${square ? "aspect-square" : "aspect-[4/3]"} bg-neutral-800`}>
                 {p.imageUrl ? (
-                    <ImageWithSkeleton src={p.imageUrl} alt={p.name} className="w-full h-full object-cover" />
+                    <ImageWithSkeleton src={p.imageUrl} alt={p.name} className="object-cover" sizes="(min-width: 1024px) 20vw, (min-width: 640px) 30vw, 45vw" />
                 ) : (
                     <div className="w-full h-full flex items-center justify-center text-gray-600 font-bold text-2xl">
                         {p.name.substring(0, 2).toUpperCase()}
@@ -1126,7 +1126,7 @@ function OverlayCard({ p, square }: { p: Participant; square: boolean }) {
         <div className="bg-neutral-900 border-2 border-blue-500 rounded-2xl overflow-hidden shadow-2xl cursor-grabbing">
             <div className={`relative w-full ${square ? "aspect-square" : "aspect-[4/3]"} bg-neutral-800`}>
                 {p.imageUrl ? (
-                    <ImageWithSkeleton src={p.imageUrl} alt={p.name} className="w-full h-full object-cover" />
+                    <ImageWithSkeleton src={p.imageUrl} alt={p.name} className="object-cover" sizes="(min-width: 1024px) 20vw, (min-width: 640px) 30vw, 45vw" />
                 ) : (
                     <div className="w-full h-full flex items-center justify-center text-gray-600 font-bold text-2xl">
                         {p.name.substring(0, 2).toUpperCase()}
@@ -1147,6 +1147,7 @@ export default function ParticipantList({
     canManageNominees = true,
     square = false,
     limitOverride,
+    isAdmin = false,
 }: {
     initialData: Participant[];
     eventId: string;
@@ -1156,6 +1157,8 @@ export default function ParticipantList({
     square?: boolean;
     /** Sobrescribe el límite de items (p.ej. tierlistMaxOptions en TIERLIST). */
     limitOverride?: number;
+    /** Muestra herramientas de mantenimiento solo visibles para administradores. */
+    isAdmin?: boolean;
 }) {
     const router = useRouter();
     const toast = useToast();
@@ -1180,6 +1183,11 @@ export default function ParticipantList({
     const [pendingDelete, setPendingDelete] = useState<string[]>([]); // ids a confirmar borrado
     const [showDeleteModal, setShowDeleteModal] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
+
+    // ── Admin: optimización masiva de imágenes legacy (base64 / sin comprimir) ──
+    const [showOptimizeConfirm, setShowOptimizeConfirm] = useState(false);
+    const [isOptimizingAll, setIsOptimizingAll] = useState(false);
+    const [optimizeProgress, setOptimizeProgress] = useState({ done: 0, total: 0 });
 
     const planKey = planSlug.toUpperCase() as keyof typeof PLANS;
     const currentLimit = limitOverride ?? (PLANS[planKey]?.limits?.participantsPerEvent || 12);
@@ -1266,6 +1274,53 @@ export default function ParticipantList({
         } else {
             toast.error(res?.error || "No se pudieron eliminar los nominados.");
         }
+    };
+
+    // ── Admin: optimizar todas las imágenes que no sean ya WebP en Blob ──
+    const needsOptimization = (url: string) =>
+        !url.includes(".blob.vercel-storage.com") || !url.split("?")[0].endsWith(".webp");
+
+    const handleOptimizeAll = async () => {
+        setShowOptimizeConfirm(false);
+        const candidates = items.filter((p) => p.imageUrl && needsOptimization(p.imageUrl));
+        if (candidates.length === 0) {
+            toast.success("Todas las imágenes ya están optimizadas.");
+            return;
+        }
+
+        setIsOptimizingAll(true);
+        setOptimizeProgress({ done: 0, total: candidates.length });
+        let savedBytes = 0;
+        let failed = 0;
+        const CONCURRENCY = 3;
+
+        for (let i = 0; i < candidates.length; i += CONCURRENCY) {
+            const batch = candidates.slice(i, i + CONCURRENCY);
+            await Promise.all(batch.map(async (p) => {
+                try {
+                    const res = await fetch(`/api/dashboard/event/${eventId}/participants/${p.id}/optimize-image`, { method: "POST" });
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    const { url, originalSize, optimizedSize } = await res.json();
+                    savedBytes += Math.max(0, originalSize - optimizedSize);
+                    setItems((prev) => prev.map((it) => (it.id === p.id ? { ...it, imageUrl: url } : it)));
+                } catch (error) {
+                    console.error("Error optimizando imagen de nominado:", p.id, error);
+                    failed++;
+                } finally {
+                    setOptimizeProgress((prev) => ({ ...prev, done: prev.done + 1 }));
+                }
+            }));
+        }
+
+        setIsOptimizingAll(false);
+        const ok = candidates.length - failed;
+        const savedMb = (savedBytes / (1024 * 1024)).toFixed(1);
+        if (failed > 0) {
+            toast.error(`${ok} imagen(es) optimizada(s), ${failed} fallaron. Ahorro: ${savedMb} MB.`);
+        } else {
+            toast.success(`${ok} imagen(es) optimizada(s). Ahorro total: ${savedMb} MB.`);
+        }
+        router.refresh();
     };
 
     // ── Drag & drop dentro de la página (grid, con @dnd-kit) ──
@@ -1389,6 +1444,19 @@ export default function ParticipantList({
                             <Plus size={14} /> Nuevo
                         </button>
                     )}
+                    {isAdmin && (
+                        <button
+                            onClick={() => setShowOptimizeConfirm(true)}
+                            disabled={isOptimizingAll}
+                            title="Herramienta de admin: recomprime a WebP y re-aloja en Blob las imágenes de nominados que aún sean base64 o no estén optimizadas"
+                            className="bg-fuchsia-500/10 text-fuchsia-300 border-2 border-fuchsia-500/25 px-4 py-2 rounded-full text-xs font-bold flex items-center gap-2 hover:bg-fuchsia-500/20 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+                        >
+                            <ImageDown size={14} />
+                            {isOptimizingAll
+                                ? `Optimizando ${optimizeProgress.done}/${optimizeProgress.total}…`
+                                : "Optimizar todas las imágenes"}
+                        </button>
+                    )}
                 </div>
             </div>
 
@@ -1451,6 +1519,47 @@ export default function ParticipantList({
                                 <Link href="/premium" className="flex-1 py-3 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white rounded-xl font-bold text-center shadow-lg transition-colors">
                                     Mejorar Plan
                                 </Link>
+                            </div>
+                        </motion.div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+
+            {/* ── Confirmación: optimizar todas las imágenes (admin) ── */}
+            <AnimatePresence>
+                {showOptimizeConfirm && (
+                    <motion.div
+                        initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+                        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+                        onClick={() => setShowOptimizeConfirm(false)}
+                    >
+                        <motion.div
+                            initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }}
+                            transition={{ type: "spring", stiffness: 300, damping: 25 }}
+                            className="bg-neutral-900 border-2 border-white/10 rounded-2xl w-full max-w-md p-8 shadow-2xl"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <h2 className="text-xl font-bold text-white mb-2 flex items-center gap-2">
+                                <ImageDown className="text-fuchsia-400" /> Optimizar imágenes
+                            </h2>
+                            <p className="text-gray-400 text-sm mb-6 leading-relaxed">
+                                Se detectarán todas las imágenes de nominados de este evento que no estén ya optimizadas
+                                (base64, URLs externas o blobs sin comprimir) y se reemplazarán por una versión
+                                redimensionada en <strong>WebP</strong>, alojada en Vercel Blob. Esta acción no se puede deshacer.
+                            </p>
+                            <div className="flex gap-3">
+                                <button
+                                    onClick={() => setShowOptimizeConfirm(false)}
+                                    className="flex-1 py-3 bg-white/5 hover:bg-white/10 rounded-xl text-gray-300 font-bold transition-colors cursor-pointer"
+                                >
+                                    Cancelar
+                                </button>
+                                <button
+                                    onClick={handleOptimizeAll}
+                                    className="flex-1 py-3 bg-fuchsia-600 hover:bg-fuchsia-500 text-white rounded-xl font-bold transition-colors cursor-pointer"
+                                >
+                                    Optimizar
+                                </button>
                             </div>
                         </motion.div>
                     </motion.div>
