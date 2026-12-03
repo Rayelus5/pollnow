@@ -75,6 +75,11 @@ export async function POST(req: NextRequest) {
     // No se empiezan importaciones tras 30s y ninguna descarga pasa de 40s (maxDuration 60s).
     // Cada fila se actualiza en cuanto su imagen está lista.
     const deadline = Date.now() + 40_000;
+    // Registro para poder deshacer: valor anterior → nuevo (los data URIs no se
+    // copian enteros; su contenido ya está re-alojado en la nueva URL).
+    const changes: { id: string; eventId: string; from: string; to: string }[] = [];
+    const describeFrom = (v: string) =>
+        v.startsWith("data:") ? `${v.slice(0, v.indexOf(",") + 1)}… (${v.length} caracteres)` : v;
     const results = await mapWithBudget(
         candidates,
         async (c) => {
@@ -84,6 +89,7 @@ export async function POST(req: NextRequest) {
                 where: { id: c.id, imageUrl: c.imageUrl },
                 data: { imageUrl: url },
             });
+            if (res.count > 0) changes.push({ id: c.id, eventId: c.eventId, from: describeFrom(c.imageUrl as string), to: url });
             return res.count;
         },
         { concurrency: 3, budgetMs: 30_000 }
@@ -119,5 +125,6 @@ export async function POST(req: NextRequest) {
         byHost,
         nextCursor: resumeCursor,
         timedOut: anySkipped,
+        changes,
     });
 }

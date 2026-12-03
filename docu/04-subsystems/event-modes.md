@@ -146,12 +146,14 @@ en la BD).
 **dry-run** que informa por host/tipo; con `--apply` importa a Blob las URLs externas, los
 data URIs antiguos y los blobs de **otro** evento (copiados al importar un CSV exportado de otro
 evento), para que cada evento tenga su copia. Si se corta, se reanuda con `--cursor <id>`.
+Con `--apply` guarda `repair-log-<fecha>.json` (valor anterior → nuevo de cada nominado) para
+poder deshacer.
 Los borrados de blobs (editar/borrar nominado, borrar evento, cron GC) comprueban que
 **ningún** nominado de ningún evento siga usando la URL:
 
 ```bash
-npx dotenv -e .env -- node scripts/repair-participant-images.mjs --base https://pollnow.es
-npx dotenv -e .env -- node scripts/repair-participant-images.mjs --base https://pollnow.es --apply
+npx dotenv -e .env -- node scripts/repair-participant-images.mjs --base https://www.pollnow.es
+npx dotenv -e .env -- node scripts/repair-participant-images.mjs --base https://www.pollnow.es --apply
 ```
 
 ### Presentación: `next/image`
