@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import ImageWithSkeleton from "@/components/ui/ImageWithSkeleton";
+import ImageFallback from "@/components/ui/ImageFallback";
 import {
     DndContext,
     closestCenter,
@@ -467,20 +468,44 @@ export default function TierlistVotingClient({
                         >
                             <X size={20} />
                         </button>
-                        <motion.img
-                            initial={{ scale: 0.9, opacity: 0 }}
-                            animate={{ scale: 1, opacity: 1 }}
-                            exit={{ scale: 0.9, opacity: 0 }}
-                            transition={{ duration: 0.2 }}
-                            src={lightbox.url}
-                            alt={lightbox.name}
-                            onClick={(e) => e.stopPropagation()}
-                            className="max-w-[90vw] max-h-[80vh] object-contain rounded-xl border-2 border-white/15 shadow-2xl"
+                        <LightboxImage
+                            key={lightbox.url}
+                            url={lightbox.url}
+                            name={lightbox.name}
                         />
                         <p className="mt-4 text-white font-semibold text-center max-w-[90vw] break-words">{lightbox.name}</p>
                     </motion.div>
                 )}
             </AnimatePresence>
         </main>
+    );
+}
+
+// Imagen ampliada del lightbox: si no carga, muestra el fallback en vez del icono roto del navegador.
+function LightboxImage({ url, name }: { url: string; name: string }) {
+    const [broken, setBroken] = useState(false);
+    if (broken) {
+        return (
+            <div
+                onClick={(e) => e.stopPropagation()}
+                className="relative w-64 h-64 max-w-[80vw] max-h-[60vh] rounded-xl overflow-hidden border-2 border-white/15"
+            >
+                <ImageFallback label={`Imagen de ${name} no disponible`} />
+            </div>
+        );
+    }
+    return (
+        <motion.img
+            initial={{ scale: 0.9, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            exit={{ scale: 0.9, opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            src={url}
+            alt={name}
+            referrerPolicy="no-referrer"
+            onError={() => setBroken(true)}
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-[90vw] max-h-[80vh] object-contain rounded-xl border-2 border-white/15 shadow-2xl"
+        />
     );
 }

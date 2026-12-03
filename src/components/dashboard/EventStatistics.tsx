@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import ImageWithSkeleton from "@/components/ui/ImageWithSkeleton";
 import { BarChart3, TrendingUp, Users, Lock, ChevronRight, X, Heart, ThumbsUp, ThumbsDown } from "lucide-react";
 import Link from "next/link";
 // import Image from "next/image";
@@ -306,13 +307,15 @@ export default function EventStatistics({ stats, planSlug, isAdmin, canViewStats
                                                     : "bg-white/5 text-gray-400 hover:bg-white/10 hover:text-gray-200"
                                             )}
                                         >
-                                            <div className="w-8 h-8 rounded-full bg-black/30 flex items-center justify-center overflow-hidden border-2 border-white/10">
+                                            <div className="relative w-8 h-8 rounded-full bg-black/30 flex items-center justify-center overflow-hidden border-2 border-white/10">
                                                 {opt.imageUrl ? (
-                                                    <img
+                                                    <ImageWithSkeleton
                                                         src={opt.imageUrl}
                                                         alt=""
                                                         width={32}
                                                         height={32}
+                                                        spinner={false}
+                                                        skeletonClassName="bg-black/30"
                                                         className="object-cover w-full h-full"
                                                     />
                                                 ) : (

@@ -6,6 +6,8 @@ import { useToast } from "@/components/ui/ToastProvider";
 import { bulkCreateParticipants } from "@/app/lib/csv-actions";
 import CsvManagerModal, { type CsvManagerConfig, type ParsedRow } from "@/components/dashboard/CsvManagerModal";
 import ImageWithSkeleton from "@/components/ui/ImageWithSkeleton";
+import { requestImageImport, type ImportedImage } from "@/lib/image-url/client";
+import { prepareImageForUpload, ClientImageError } from "@/lib/image-url/client-resize";
 import {
     DndContext, closestCenter, PointerSensor, KeyboardSensor, useSensor, useSensors,
     DragOverlay, type DragEndEvent, type DragStartEvent,
@@ -47,12 +49,12 @@ type SearchImage = { url: string; thumbnail: string; source: "pexels" | "wikimed
 
 // ─── Submit buttons ───────────────────────────────────────────────────────────
 
-function SaveButton() {
+function SaveButton({ disabled = false }: { disabled?: boolean }) {
     const { pending } = useFormStatus();
     return (
         <button
             type="submit"
-            disabled={pending}
+            disabled={pending || disabled}
             className="h-10 px-5 bg-white/10 hover:bg-white/15 border-2 border-white/15 text-white rounded-xl text-sm font-semibold flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50"
         >
             {pending ? <Bouncy size="16" speed="1.75" color="white" /> : <><Save size={14} /> Guardar</>}
@@ -60,13 +62,13 @@ function SaveButton() {
     );
 }
 
-function CreateButton({ mode }: { mode: InputMode }) {
+function CreateButton({ mode, disabled = false }: { mode: InputMode; disabled?: boolean }) {
     const { pending } = useFormStatus();
     const isAi = mode === "ai";
     return (
         <button
             type="submit"
-            disabled={pending}
+            disabled={pending || disabled}
             className={`h-10 px-6 rounded-xl text-sm font-bold flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50
                 ${isAi
                     ? "bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-500 hover:to-purple-500 text-white shadow-lg shadow-purple-900/40"
@@ -182,14 +184,9 @@ function SearchImagesPanel({ eventId, initialQuery, onPick, compact }: {
         if (picking) return;
         setPicking(img.url); setError(null);
         try {
-            const res = await fetch("/api/participant-image/rehost", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ url: img.url, eventId }),
-            });
-            const data = await res.json();
-            if (res.ok && data.url) onPick(data.url);
-            else setError(data.error || "No se pudo guardar la imagen.");
+            const res = await requestImageImport(eventId, { url: img.url });
+            if (res.ok) onPick(res.data.url);
+            else setError(res.error.error || "No se pudo guardar la imagen.");
         } catch {
             setError("Error al guardar la imagen.");
         } finally {
@@ -273,6 +270,7 @@ function SearchImagesPanel({ eventId, initialQuery, onPick, compact }: {
 function ImagePreview({
     image,
     isGenerating,
+    isImporting,
     mode,
     onUploadClick,
     onRegenerate,
@@ -280,6 +278,7 @@ function ImagePreview({
 }: {
     image: string;
     isGenerating: boolean;
+    isImporting: boolean;
     mode: InputMode;
     onUploadClick: () => void;
     onRegenerate?: () => void;
@@ -288,9 +287,10 @@ function ImagePreview({
     const size = isEditMode ? "w-14 h-14" : "w-16 h-16 sm:w-20 sm:h-20";
     const isAi = mode === "ai";
     const isManual = mode === "manual";
+    const busy = isGenerating || isImporting;
 
     return (
-        <div className="relative shrink-0 group" onClick={isManual && !isGenerating ? onUploadClick : undefined}>
+        <div className="relative shrink-0 group" onClick={isManual && !busy ? onUploadClick : undefined}>
             {/* Glow ring for AI mode */}
             {isAi && !isEditMode && (
                 <div className="absolute -inset-1 rounded-full bg-gradient-to-br from-violet-500 to-purple-600 opacity-40 blur-sm animate-pulse pointer-events-none" />
@@ -316,7 +316,7 @@ function ImagePreview({
                     </div>
                 ) : image ? (
                     <>
-                        <img src={image} className="w-full h-full object-cover" alt="Preview" />
+                        <ImageWithSkeleton src={image} alt="Vista previa" className="w-full h-full object-cover" skeletonClassName="bg-gray-900" />
                         {/* Overlay actions */}
                         {isAi && onRegenerate ? (
                             <button
@@ -326,13 +326,13 @@ function ImagePreview({
                             >
                                 <RefreshCw size={isEditMode ? 12 : 16} className="text-violet-300" />
                             </button>
-                        ) : isManual ? (
+                        ) : isManual && !isImporting ? (
                             <div className="absolute inset-0 bg-black/60 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                                 <Upload size={isEditMode ? 12 : 16} className="text-white" />
                             </div>
                         ) : null}
                     </>
-                ) : (
+                ) : !isImporting ? (
                     <div className="flex flex-col items-center gap-1">
                         {isAi
                             ? <Sparkles size={isEditMode ? 14 : 22} className="text-violet-400" />
@@ -340,6 +340,12 @@ function ImagePreview({
                                 ? <Upload size={isEditMode ? 14 : 22} className="text-blue-400" />
                                 : <Search size={isEditMode ? 14 : 22} className="text-emerald-400" />
                         }
+                    </div>
+                ) : null}
+
+                {isImporting && (
+                    <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
+                        <Bouncy size={isEditMode ? "16" : "22"} speed="1.75" color="#93c5fd" />
                     </div>
                 )}
             </div>
@@ -350,6 +356,125 @@ function ImagePreview({
                     <Sparkles size={9} className="text-white" />
                 </div>
             )}
+        </div>
+    );
+}
+
+// ─── Importación de imagen (URL / archivo) ───────────────────────────────────
+
+type ImportState =
+    | { status: "idle" }
+    | { status: "loading"; what: "url" | "file" }
+    | { status: "done"; label: string }
+    | { status: "error"; message: string; hint?: string };
+
+function importDoneLabel(data: ImportedImage): string {
+    if (data.provider === "local") return "Foto subida y optimizada";
+    if (!data.providerLabel || data.provider === "web") return "Imagen importada";
+    return `Importada desde ${data.providerLabel}`;
+}
+
+/** URL externa (no nuestra) que conviene mostrar en el campo para poder corregirla. */
+function isExternalHttpUrl(u: string): boolean {
+    return /^https?:\/\//i.test(u) && !/\.blob\.vercel-storage\.com\//i.test(u);
+}
+
+function ImportStatus({ state }: { state: ImportState }) {
+    if (state.status === "idle") return null;
+    if (state.status === "loading") {
+        return (
+            <p className="flex items-center gap-2 text-xs text-blue-300" aria-live="polite">
+                <Bouncy size="14" speed="1.75" color="#93c5fd" />
+                {state.what === "file" ? "Subiendo imagen…" : "Importando imagen…"}
+            </p>
+        );
+    }
+    if (state.status === "done") {
+        return (
+            <p className="flex items-center gap-1.5 text-xs text-emerald-400" aria-live="polite">
+                <CheckCircle2 size={12} className="shrink-0" /> {state.label}
+            </p>
+        );
+    }
+    return (
+        <div role="alert" className="flex items-start gap-2 px-3 py-2 rounded-lg bg-red-500/10 border-2 border-red-500/25 text-red-400 text-xs">
+            <AlertCircle size={12} className="shrink-0 mt-0.5" />
+            <div className="min-w-0">
+                <p>{state.message}</p>
+                {state.hint && <p className="text-red-300/70 mt-0.5">{state.hint}</p>}
+            </div>
+        </div>
+    );
+}
+
+function ManualImageInput({
+    value,
+    onChange,
+    onCommit,
+    onClear,
+    hasImage,
+    status,
+    hint,
+    compact,
+}: {
+    value: string;
+    onChange: (v: string) => void;
+    /** `force`: importar aunque el texto no haya cambiado (Enter / pegar = reintentar). */
+    onCommit: (v: string, force?: boolean) => void;
+    onClear: () => void;
+    hasImage: boolean;
+    status: ImportState;
+    hint?: string;
+    compact?: boolean;
+}) {
+    return (
+        <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0">
+                    <Link2 className={`absolute top-1/2 -translate-y-1/2 text-gray-600 ${compact ? "left-2.5 w-3 h-3" : "left-3 w-3.5 h-3.5"}`} />
+                    <input
+                        value={value}
+                        onChange={(e) => onChange(e.target.value)}
+                        onPaste={(e) => {
+                            const text = e.clipboardData.getData("text").trim();
+                            if (!text) return;
+                            e.preventDefault();
+                            onChange(text);
+                            onCommit(text, true);
+                        }}
+                        onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                                e.preventDefault();
+                                onCommit(value, true);
+                            }
+                        }}
+                        onBlur={() => onCommit(value)}
+                        inputMode="url"
+                        autoComplete="off"
+                        spellCheck={false}
+                        className={compact
+                            ? "w-full bg-black border-2 border-white/10 rounded-lg px-3 py-2 pl-8 text-white text-sm focus:border-blue-500 outline-none placeholder-gray-600"
+                            : "w-full bg-black border-2 border-white/10 rounded-xl px-3 py-2.5 pl-9 text-white text-sm focus:border-blue-500 outline-none placeholder-gray-600 transition-colors"}
+                        placeholder={compact ? "Pega un enlace (Google Fotos, Imgur…)" : "Pega un enlace de imagen: Google Fotos, Imgur, Drive… (opcional)"}
+                    />
+                </div>
+                <PasteUrlButton onPaste={(t) => { onChange(t); onCommit(t, true); }} />
+            </div>
+            <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                    <ImportStatus state={status} />
+                    {hint && status.status === "idle" && <p className="text-[11px] text-amber-400/80">{hint}</p>}
+                </div>
+                {hasImage && status.status !== "loading" && (
+                    <button
+                        type="button"
+                        onClick={onClear}
+                        className="shrink-0 text-[11px] text-gray-500 hover:text-red-400 transition-colors cursor-pointer"
+                    >
+                        Quitar imagen
+                    </button>
+                )}
+            </div>
         </div>
     );
 }
@@ -373,16 +498,118 @@ function ParticipantForm({
     planSlug: string;
     eventId: string;
 }) {
+    const toast = useToast();
     const canUseAi = planSlug !== "free";
     const [mode, setMode] = useState<InputMode>("manual");
     const [name, setName] = useState(initialName);
-    const [image, setImage] = useState(initialImage);
+    // `image`: valor que se guarda (URL de nuestro Blob, vacío o el valor heredado).
+    // `urlDraft`: lo que el usuario escribe/pega; se importa al confirmar.
+    const [image, setImageState] = useState(initialImage);
+    const [urlDraft, setUrlDraft] = useState(isExternalHttpUrl(initialImage) ? initialImage : "");
+    const [importState, setImportState] = useState<ImportState>({ status: "idle" });
     const [aiPrompt, setAiPrompt] = useState("");
     const [isGenerating, setIsGenerating] = useState(false);
-    const [aiError, setAiError] = useState(false);
+    const [aiError, setAiError] = useState<string | null>(null);
     const [cooldownRemaining, setCooldownRemaining] = useState(0);
     const cooldownRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
+
+    // Refs para el submit (el action puede ejecutarse justo tras el blur que lanza la importación).
+    const imageRef = useRef(initialImage);
+    const lastDraftRef = useRef(isExternalHttpUrl(initialImage) ? initialImage : "");
+    const abortRef = useRef<AbortController | null>(null);
+    const pendingRef = useRef<Promise<void> | null>(null);
+    const urlFailedRef = useRef(false);
+    const legacyUrl = isExternalHttpUrl(initialImage) ? initialImage : "";
+
+    // Al cerrar el formulario, cancelar importaciones en curso.
+    useEffect(() => () => abortRef.current?.abort(), []);
+
+    const setImage = (url: string) => {
+        imageRef.current = url;
+        setImageState(url);
+    };
+
+    const isImporting = importState.status === "loading";
+
+    const runImport = (what: "url" | "file", source: { url: string } | { file: File }) => {
+        abortRef.current?.abort();
+        const ctrl = new AbortController();
+        abortRef.current = ctrl;
+        setImportState({ status: "loading", what });
+
+        const job = (async () => {
+            try {
+                const payload = "file" in source ? { file: await prepareImageForUpload(source.file) } : source;
+                const res = await requestImageImport(eventId, payload, ctrl.signal);
+                if (ctrl.signal.aborted) return;
+                if (res.ok) {
+                    setImage(res.data.url);
+                    urlFailedRef.current = false;
+                    if (what === "file") { setUrlDraft(""); lastDraftRef.current = ""; }
+                    setImportState({ status: "done", label: importDoneLabel(res.data) });
+                } else {
+                    if (what === "url") { urlFailedRef.current = true; lastDraftRef.current = ""; }
+                    setImportState({ status: "error", message: res.error.error, hint: res.error.hint });
+                }
+            } catch (err) {
+                if (ctrl.signal.aborted || (err as { name?: string })?.name === "AbortError") return;
+                if (what === "url") { urlFailedRef.current = true; lastDraftRef.current = ""; }
+                setImportState(err instanceof ClientImageError
+                    ? { status: "error", message: err.message, hint: err.hint }
+                    : { status: "error", message: "No se pudo importar la imagen." });
+            } finally {
+                if (abortRef.current === ctrl) {
+                    abortRef.current = null;
+                    pendingRef.current = null;
+                }
+            }
+        })();
+        pendingRef.current = job;
+    };
+
+    const commitUrl = (raw: string, force = false) => {
+        const text = raw.trim();
+        if (!force && text === lastDraftRef.current) return;
+        lastDraftRef.current = text;
+        if (!text) {
+            abortRef.current?.abort();
+            urlFailedRef.current = false;
+            setImportState({ status: "idle" });
+            return;
+        }
+        runImport("url", { url: text });
+    };
+
+    const clearImage = () => {
+        abortRef.current?.abort();
+        setImage("");
+        setUrlDraft("");
+        lastDraftRef.current = "";
+        urlFailedRef.current = false;
+        setImportState({ status: "idle" });
+    };
+
+    const applyExternalPick = (url: string) => {
+        // Imagen ya importada a nuestro Blob (búsqueda o IA)
+        abortRef.current?.abort();
+        setImage(url);
+        setUrlDraft("");
+        lastDraftRef.current = "";
+        urlFailedRef.current = false;
+        setImportState({ status: "idle" });
+    };
+
+    const submit = async (fd: FormData) => {
+        // Si hay una importación en curso (p. ej. lanzada por el blur al pulsar Guardar), esperarla.
+        if (pendingRef.current) await pendingRef.current;
+        if (urlFailedRef.current) {
+            toast.error("La imagen no se pudo importar. Corrige el enlace o bórralo antes de guardar.");
+            return;
+        }
+        fd.set("imageUrl", imageRef.current);
+        await onSubmit(fd);
+    };
 
     const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const val = e.target.value;
@@ -402,14 +629,9 @@ function ParticipantForm({
 
     const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
+        e.target.value = ""; // permite volver a elegir el mismo archivo
         if (!file) return;
-        if (file.size > 4 * 1024 * 1024) {
-            alert("La imagen es demasiado grande (Max 4MB)");
-            return;
-        }
-        const reader = new FileReader();
-        reader.onloadend = () => setImage(reader.result as string);
-        reader.readAsDataURL(file);
+        runImport("file", { file });
     };
 
     const startCooldown = () => {
@@ -437,7 +659,7 @@ function ParticipantForm({
             return;
         }
         setIsGenerating(true);
-        setAiError(false);
+        setAiError(null);
         try {
             const seed = Math.floor(Math.random() * 10000);
             const prompt = aiPrompt || `Ultra-realistic photographic depiction of ${name}. Professional lighting, high-detail textures, sharp focus, natural colors, minimalistic background.`;
@@ -445,27 +667,44 @@ function ParticipantForm({
             const res = await fetch("/api/generate-image", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ prompt, seed }),
+                body: JSON.stringify({ prompt, seed, eventId }),
             });
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const { imageUrl } = await res.json();
-            setImage(imageUrl);
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.url) throw new Error(data.error || `HTTP ${res.status}`);
+            applyExternalPick(data.url);
             lastAiGenerationTime = Date.now();
             startCooldown();
         } catch (error) {
             console.error("Error generando imagen:", error);
-            setAiError(true);
-            setTimeout(() => setAiError(false), 5000);
+            setAiError(error instanceof Error && !/^HTTP \d+$/.test(error.message)
+                ? error.message
+                : "Generación no disponible ahora mismo. Inténtalo más tarde.");
+            setTimeout(() => setAiError(null), 6000);
         } finally {
             setIsGenerating(false);
         }
     };
 
+    const manualInput = (compact: boolean) => (
+        <ManualImageInput
+            value={urlDraft}
+            onChange={setUrlDraft}
+            onCommit={commitUrl}
+            onClear={clearImage}
+            hasImage={!!image}
+            status={importState}
+            hint={legacyUrl && urlDraft.trim() === legacyUrl
+                ? "Este enlace no está guardado en Pollnow. Pulsa Enter para importarlo."
+                : undefined}
+            compact={compact}
+        />
+    );
+
     // ── Edit mode layout: siempre dos columnas (avatar | campos+botones) ──
     if (isEditMode) {
         return (
             <form
-                action={async (fd) => { fd.set("imageUrl", image); await onSubmit(fd); }}
+                action={submit}
                 className="flex items-start gap-3 w-full"
             >
                 {/* Columna izquierda: avatar */}
@@ -473,6 +712,7 @@ function ParticipantForm({
                     <ImagePreview
                         image={image}
                         isGenerating={isGenerating}
+                        isImporting={isImporting}
                         mode={mode}
                         onUploadClick={() => fileInputRef.current?.click()}
                         onRegenerate={generateAIImage}
@@ -501,26 +741,14 @@ function ParticipantForm({
                                 initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }}
                                 transition={{ duration: 0.15 }}
                             >
-                                <div className="flex items-center gap-2">
-                                    <div className="relative flex-1">
-                                        <Link2 className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-600 w-3 h-3" />
-                                        <input
-                                            name="imageUrl"
-                                            value={image}
-                                            onChange={(e) => setImage(e.target.value)}
-                                            className="w-full bg-black border-2 border-white/10 rounded-lg px-3 py-2 pl-8 text-white text-sm focus:border-blue-500 outline-none text-gray-400"
-                                            placeholder="URL de imagen..."
-                                        />
-                                    </div>
-                                    <PasteUrlButton onPaste={setImage} />
-                                </div>
+                                {manualInput(true)}
                             </motion.div>
                         ) : mode === "search" ? (
                             <motion.div key="search-edit"
                                 initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }}
                                 transition={{ duration: 0.15 }}
                             >
-                                <SearchImagesPanel eventId={eventId} initialQuery={name} onPick={setImage} compact />
+                                <SearchImagesPanel eventId={eventId} initialQuery={name} onPick={applyExternalPick} compact />
                             </motion.div>
                         ) : (
                             <motion.div key="ai-edit"
@@ -556,12 +784,12 @@ function ParticipantForm({
                     {aiError && (
                         <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-red-500/10 border-2 border-red-500/30 text-red-400 text-xs">
                             <AlertCircle size={12} className="shrink-0" />
-                            <span>Generación no disponible. Inténtalo más tarde.</span>
+                            <span>{aiError}</span>
                         </div>
                     )}
 
                     <div className="flex gap-2 pt-1">
-                        <SaveButton />
+                        <SaveButton disabled={isGenerating} />
                         <button type="button" onClick={onCancel}
                             className="h-10 px-3 flex items-center justify-center bg-white/5 border-2 border-white/10 text-gray-400 rounded-xl hover:bg-white/10 transition-all cursor-pointer">
                             <X size={14} />
@@ -577,7 +805,7 @@ function ParticipantForm({
 
     return (
         <form
-            action={async (fd) => { fd.set("imageUrl", image); await onSubmit(fd); }}
+            action={submit}
             className="flex flex-col gap-5"
         >
             {/* Mode switcher */}
@@ -597,6 +825,7 @@ function ParticipantForm({
                     <ImagePreview
                         image={image}
                         isGenerating={isGenerating}
+                        isImporting={isImporting}
                         mode={mode}
                         onUploadClick={() => fileInputRef.current?.click()}
                         onRegenerate={generateAIImage}
@@ -608,7 +837,8 @@ function ParticipantForm({
                         <button
                             type="button"
                             onClick={() => fileInputRef.current?.click()}
-                            className="text-[10px] text-gray-500 hover:text-gray-300 transition-colors cursor-pointer"
+                            disabled={isImporting}
+                            className="text-[10px] text-gray-500 hover:text-gray-300 transition-colors cursor-pointer disabled:opacity-40"
                         >
                             Subir foto
                         </button>
@@ -654,19 +884,7 @@ function ParticipantForm({
                                 transition={{ duration: 0.18 }}
                                 className="flex flex-col gap-2"
                             >
-                                <div className="flex items-center gap-2">
-                                    <div className="relative flex-1">
-                                        <Link2 className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-600 w-3.5 h-3.5" />
-                                        <input
-                                            name="imageUrl"
-                                            value={image}
-                                            onChange={(e) => setImage(e.target.value)}
-                                            className="w-full bg-black border-2 border-white/10 rounded-xl px-3 py-2.5 pl-9 text-white text-sm focus:border-blue-500 outline-none placeholder-gray-600 transition-colors"
-                                            placeholder="URL de imagen (opcional)..."
-                                        />
-                                    </div>
-                                    <PasteUrlButton onPaste={setImage} />
-                                </div>
+                                {manualInput(false)}
                             </motion.div>
                         ) : mode === "search" ? (
                             <motion.div
@@ -677,7 +895,7 @@ function ParticipantForm({
                                 transition={{ duration: 0.18 }}
                                 className="flex flex-col gap-2"
                             >
-                                <SearchImagesPanel eventId={eventId} initialQuery={name} onPick={setImage} />
+                                <SearchImagesPanel eventId={eventId} initialQuery={name} onPick={applyExternalPick} />
                             </motion.div>
                         ) : (
                             <motion.div
@@ -739,7 +957,7 @@ function ParticipantForm({
                                         className="flex items-center gap-2 px-3 py-2 rounded-xl bg-red-500/10 border-2 border-red-500/25 text-red-400 text-xs"
                                     >
                                         <AlertCircle size={12} className="shrink-0" />
-                                        <span>Generación no disponible ahora mismo. Inténtalo más tarde.</span>
+                                        <span>{aiError}</span>
                                     </motion.div>
                                 )}
                             </motion.div>
@@ -757,7 +975,7 @@ function ParticipantForm({
                 >
                     Cancelar
                 </button>
-                <CreateButton mode={mode} />
+                <CreateButton mode={mode} disabled={isGenerating} />
             </div>
         </form>
     );
@@ -1380,7 +1598,8 @@ export default function ParticipantList({
                                         return;
                                     }
                                     try {
-                                        await createEventParticipant(eventId, fd);
+                                        const res = await createEventParticipant(eventId, fd);
+                                        if ("error" in res) { toast.error(res.error); return; }
                                         toast.success("Nominado añadido");
                                         setFormResetKey(k => k + 1);
                                         router.refresh();
@@ -1434,7 +1653,8 @@ export default function ParticipantList({
                                     initialImage={editing.imageUrl || ""}
                                     onSubmit={async (fd) => {
                                         try {
-                                            await updateEventParticipant(editing.id, eventId, fd);
+                                            const res = await updateEventParticipant(editing.id, eventId, fd);
+                                            if ("error" in res) { toast.error(res.error); return; }
                                             toast.success("Nominado actualizado");
                                             router.refresh();
                                         } catch {

@@ -80,6 +80,7 @@ La documentación completa vive en [`/docu`](./docu/INDEX.md):
 | `npm run dev` | Servidor de desarrollo |
 | `npm run build` | Build de producción |
 | `npm start` | Servidor de producción |
+| `npm test` | Tests unitarios (Jest + ts-jest, `src/__test__`) |
 | `npx prisma studio` | Explorador visual de la BD |
 | `npx prisma db push` | Sincroniza el esquema con la BD |
 

@@ -5,6 +5,12 @@ import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { getPlanFromUser } from "@/lib/user-plan";
 import { pusherServer, eventChannel, PUSHER_EVENTS } from "@/lib/pusher";
+import { rateLimit } from "@/lib/rate-limit-redis";
+import { ingestParticipantImage } from "@/lib/participant-image";
+import { ImageImportError } from "@/lib/image-url/errors";
+import { isOwnBlobUrl } from "@/lib/blob-store";
+import { participantImagePrefix } from "@/lib/participant-image-rules";
+import { mapWithBudget } from "@/lib/concurrency";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -43,6 +49,8 @@ export type BulkImportError = {
 export type BulkImportResult = {
     created: number;
     errors: BulkImportError[];
+    /** Filas creadas cuya imagen no se pudo importar (el nominado queda sin imagen). */
+    warnings?: BulkImportError[];
 };
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -125,7 +133,13 @@ export async function bulkCreateParticipants(
     let created = 0;
 
     // 1) Validar todas las filas y acumular las válidas (respetando el límite del plan)
-    const valid: { rowNum: number; value: string; data: { name: string; imageUrl: string | null; eventId: string; order: number } }[] = [];
+    const valid: {
+        rowNum: number;
+        value: string;
+        source: string; // imagen indicada en el CSV (se importa tras crear la fila)
+        data: { name: string; imageUrl: string | null; eventId: string; order: number };
+    }[] = [];
+    const ownPrefix = participantImagePrefix(eventId);
     for (let i = 0; i < rows.length; i++) {
         const { name, imageUrl } = rows[i];
         const rowNum = i + 1;
@@ -143,21 +157,35 @@ export async function bulkCreateParticipants(
             continue;
         }
         currentCount++;
+        const source = imageUrl?.trim() ?? "";
+        // Las imágenes ya alojadas en este evento se conservan; el resto se importa después.
+        const keep = isOwnBlobUrl(source, ownPrefix) ? source : null;
         valid.push({
             rowNum,
             value: name,
-            data: { name: name.trim(), imageUrl: imageUrl?.trim() || null, eventId, order: nextOrder },
+            source: keep ? "" : source,
+            data: { name: name.trim(), imageUrl: keep, eventId, order: nextOrder },
         });
         nextOrder++;
     }
 
-    // 2) Insertar en lotes con createMany (chunks de 50) en vez de N round-trips
+    // 2) Insertar en lotes (chunks de 50) en vez de N round-trips. Se recuperan los
+    //    ids para poder asignar después las imágenes importadas.
     const CHUNK = 50;
+    const toImport: { id: string; rowNum: number; value: string; source: string }[] = [];
     for (let i = 0; i < valid.length; i += CHUNK) {
         const chunk = valid.slice(i, i + CHUNK);
         try {
-            const res = await prisma.participant.createMany({ data: chunk.map((c) => c.data) });
-            created += res.count;
+            const rowsCreated = await prisma.participant.createManyAndReturn({
+                data: chunk.map((c) => c.data),
+                select: { id: true, order: true },
+            });
+            created += rowsCreated.length;
+            const byOrder = new Map(rowsCreated.map((r) => [r.order, r.id]));
+            for (const c of chunk) {
+                const id = byOrder.get(c.data.order);
+                if (id && c.source) toImport.push({ id, rowNum: c.rowNum, value: c.value, source: c.source });
+            }
         } catch {
             for (const c of chunk) {
                 errors.push({ row: c.rowNum, value: c.value, reason: "Error al guardar en base de datos" });
@@ -165,12 +193,63 @@ export async function bulkCreateParticipants(
         }
     }
 
+    // 3) Importar las imágenes a nuestro Blob (Google Fotos, Imgur… se resuelven igual
+    //    que en el formulario). Concurrencia y tiempo acotados; si una falla, el
+    //    nominado queda sin imagen y se avisa.
+    const warnings = await importCsvImages(toImport, eventId, session.user.id);
+
     if (created > 0) {
         revalidatePath(`/dashboard/event/${eventId}`);
         await triggerDataChanged(eventId, session.user.id, "participants");
     }
 
-    return { created, errors };
+    return { created, errors, ...(warnings.length ? { warnings } : {}) };
+}
+
+async function importCsvImages(
+    items: { id: string; rowNum: number; value: string; source: string }[],
+    eventId: string,
+    userId: string
+): Promise<BulkImportError[]> {
+    if (!items.length) return [];
+    const warn = (it: (typeof items)[number], reason: string): BulkImportError => ({
+        row: it.rowNum,
+        value: it.value,
+        reason: `Imagen no importada: ${reason}`,
+    });
+
+    const rl = await rateLimit(`img-import:bulk:${userId}`, 3, "10 m");
+    if (!rl.allowed) {
+        return items.map((it) => warn(it, "demasiadas importaciones seguidas. Añádela editando el nominado."));
+    }
+
+    // Presupuesto: no se EMPIEZAN importaciones tras 30s y ninguna descarga pasa de
+    // los 40s; así la acción termina antes del maxDuration (60s) de la página. Cada
+    // imagen se guarda en BD en cuanto está lista (si algo corta la función, lo hecho queda).
+    const deadline = Date.now() + 40_000;
+    const results = await mapWithBudget(
+        items,
+        async (it) => {
+            const { url } = await ingestParticipantImage({ url: it.source }, eventId, { deadline });
+            await prisma.participant.updateMany({ where: { id: it.id, eventId }, data: { imageUrl: url } });
+            return url;
+        },
+        { concurrency: 4, budgetMs: 30_000 }
+    );
+
+    const warnings: BulkImportError[] = [];
+    results.forEach((r, i) => {
+        const it = items[i];
+        if (r.status === "fulfilled") return;
+        if (r.status === "skipped") warnings.push(warn(it, "tiempo agotado. Añádela editando el nominado."));
+        else {
+            const e = r.reason;
+            const msg = e instanceof ImageImportError ? `${e.message}${e.hint ? ` ${e.hint}` : ""}` : "error inesperado.";
+            warnings.push(warn(it, msg));
+        }
+    });
+
+    return warnings;
 }
 
 // ─── Bulk create polls (categories) ──────────────────────────────────────────

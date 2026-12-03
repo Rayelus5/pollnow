@@ -1,6 +1,6 @@
 ---
 title: Modos de evento (Gala, Tierlist, Preguntas, Dibujo)
-updated: 2026-05-25
+updated: 2026-12-03
 ---
 
 # Modos de evento
@@ -72,23 +72,79 @@ Reacciones con score denormalizado y atómico:
 
 ## Almacenamiento de imágenes (Vercel Blob)
 
-Los dibujos y las imágenes de nominados re-alojadas (ver "Buscar en internet") se guardan en
+Los dibujos y **todas** las imágenes de nominados (ver "Imágenes de nominados") se guardan en
 **Vercel Blob** bajo `events/{eventId}/...`, no en la BD.
 
+- `src/lib/blob-store.ts` — `ownBlobHost()` / `isOwnBlobUrl(url, prefijo?)`: solo se consideran
+  propias las URLs de **nuestro** store (host derivado de `BLOB_READ_WRITE_TOKEN`, o
+  `BLOB_PUBLIC_HOST`). Antes bastaba con contener `.blob.vercel-storage.com`.
 - `src/lib/drawing-storage.ts` — `putDrawing`, `deleteDrawing` (acepta lote), `isBlobUrl`.
 - `src/lib/blob-cleanup.ts` — al borrar evento/usuario se recogen las URLs **antes** del
-  cascade y se borran los blobs (best-effort). Cubre `deleteEvent` (dashboard-actions y
-  event-actions), `deleteUser` y `/api/admin/users/batch`.
-- **Cron GC** `/api/cron/blob-gc` (red de seguridad): borra blobs cuyo `eventId` ya no existe.
+  cascade y se borran los blobs (best-effort), **solo** si están bajo `events/{eventId}/` del
+  propio evento (un nominado no puede provocar el borrado de blobs de otro evento). Cubre
+  `deleteEvent` (dashboard-actions y event-actions), `deleteUser` y `/api/admin/users/batch`.
+  `deleteParticipantBlobsIfUnreferenced` borra la imagen anterior al editar/borrar nominados.
+- **Cron GC** `/api/cron/blob-gc` (red de seguridad): borra blobs cuyo `eventId` ya no existe
+  e imágenes de nominados sin referenciar con más de 72h (importadas en un formulario que se
+  canceló). Guarda el cursor de `list()` en Redis (`blob-gc:cursor`) para continuar en la
+  siguiente ejecución.
 
 Requiere `BLOB_READ_WRITE_TOKEN` (ver [environments.md](../07-infrastructure/environments.md)).
 
-## Nominados: "Buscar en internet"
+## Imágenes de nominados
 
-`ParticipantList.tsx` añade un 4º modo de imagen (junto a Manual / URL / IA): **Buscar**.
-`src/lib/image-search.ts` agrega **Pexels** (`PEXELS_API_KEY`) + **Wikimedia Commons** (sin
-clave), hasta 20 resultados (5 visibles, "mostrar más" de 5 en 5). Al elegir una, se re-aloja
-en Blob (`/api/participant-image/rehost`, whitelist anti-SSRF) y se guarda **tu** URL.
+Toda imagen de nominado (enlace pegado, archivo subido, búsqueda, IA o CSV) se **importa a
+Blob** antes de guardarse: `Participant.imageUrl` solo admite vacío, el valor que ya tenía
+(datos heredados) o un blob propio bajo `events/{eventId}/participants/`
+(`validateParticipantImageForWrite`, `src/lib/participant-image-rules.ts`). Las server actions
+devuelven `{ ok } | { error }` y comprueban que el nominado pertenece al evento.
+
+Flujo (`src/lib/participant-image.ts` → `ingestParticipantImage`):
+
+1. `normalizeImageUrl` (`src/lib/image-url/normalize.ts`): convierte enlaces conocidos
+   (Imgur `imgur.com/x` → `i.imgur.com/x.jpg`, Drive, Dropbox `raw=1`, Google Imágenes
+   `imgres?imgurl=`, Bing, DuckDuckGo, `pbs.twimg.com`) y marca como **página** los que hay que
+   resolver (Google Fotos `photos.app.goo.gl`, álbumes de Imgur, Pinterest, webs). Rechaza con
+   una pista los que no pueden funcionar (consola de Cloudinary, Instagram/Facebook, rutas
+   locales).
+2. `safeFetch` (`safe-fetch.ts`, undici): anti-SSRF — solo `https:443`, DNS validado dentro del
+   `connect` (sin DNS rebinding, `ip-guard.ts`), redirecciones manuales re-validadas (máx. 5),
+   timeouts y límite de bytes en streaming (8MB imagen, 512KB HTML).
+3. Si la respuesta es HTML, se toma `og:image`/`twitter:image` (`html-meta.ts`); en Google
+   Fotos se pide la versión `=w1600-h1600`. Login de Google → "compártelo con el enlace".
+4. `processImage` (`process.ts`, **sharp**): tipo real por magic bytes (rechaza HTML, SVG y
+   HEIC), orientación EXIF, ≤1024px, **WebP**, sin metadatos (GPS). Conserva GIF animados.
+5. `put` → `events/{eventId}/participants/{uuid}.webp`.
+
+En el formulario (`ParticipantList.tsx`) la importación se lanza al pegar, pulsar Enter o
+salir del campo, con estados *Importando… / ✓ Importada desde Google Fotos / error + pista*.
+Los archivos se reducen en el navegador a ≤1600px WebP (`client-resize.ts`) para no superar
+el límite de 4.5MB de Vercel. El CSV (`bulkCreateParticipants`) importa las imágenes tras crear
+las filas (concurrencia 4, 45s); las que fallan se listan como avisos y el nominado queda sin
+imagen.
+
+**Buscar en internet:** `src/lib/image-search.ts` agrega **Pexels** (`PEXELS_API_KEY`) +
+**Wikimedia Commons** (sin clave), hasta 20 resultados; al elegir una se importa igual.
+
+**IA:** `/api/generate-image` exige sesión, `eventId`, permiso `canManageNominees` y plan de
+pago; guarda el resultado en Blob y devuelve `{ url }` (antes devolvía un data URI que acababa
+en la BD).
+
+**Imagen rota:** `ImageWithSkeleton` muestra `ImageFallback` (icono `ImageOff` proporcional al
+contenedor), se reinicia al cambiar `src` y usa `referrerPolicy="no-referrer"`.
+
+**Datos heredados:** `scripts/repair-participant-images.mjs` recorre
+`POST /api/admin/repair-participant-images` (Bearer `CRON_SECRET`). Por defecto es un
+**dry-run** que informa por host/tipo; con `--apply` importa a Blob las URLs externas, los
+data URIs antiguos y los blobs de **otro** evento (copiados al importar un CSV exportado de otro
+evento), para que cada evento tenga su copia. Si se corta, se reanuda con `--cursor <id>`.
+Los borrados de blobs (editar/borrar nominado, borrar evento, cron GC) comprueban que
+**ningún** nominado de ningún evento siga usando la URL:
+
+```bash
+npx dotenv -e .env -- node scripts/repair-participant-images.mjs --base https://pollnow.es
+npx dotenv -e .env -- node scripts/repair-participant-images.mjs --base https://pollnow.es --apply
+```
 
 ## Nominados: gestión y orden (v3.2)
 
@@ -113,7 +169,9 @@ GET  /api/drawing/batch               lote de ~20 dibujos a votar (+impressions)
 POST /api/drawing/react               LIKE/DISLIKE/SUPERLIKE (score atómico)
 GET  /api/drawing/results             top 100 por score
 GET  /api/search-images               Pexels + Wikimedia (auth)
-POST /api/participant-image/rehost    re-aloja imagen elegida en Blob
+POST /api/participant-image/import    importa URL / data URI / archivo a Blob (auth + canManageNominees)
+POST /api/generate-image              imagen IA → Blob (auth + plan de pago)
+POST /api/admin/repair-participant-images  reparación de imágenes heredadas (CRON_SECRET, dry-run)
 GET  /api/cron/drawing-phases         avance de fase por fecha (CRON_SECRET)
 GET  /api/cron/blob-gc                limpieza de blobs huérfanos (CRON_SECRET)
 ```

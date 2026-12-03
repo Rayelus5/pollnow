@@ -8,6 +8,7 @@
 // Vercel / .env). Sin ella, `put`/`del` lanzan y la subida falla de forma controlada.
 
 import { put, del } from "@vercel/blob";
+import { isOwnBlobUrl } from "@/lib/blob-store";
 
 export type StoredDrawing = {
     /** URL pública servible directamente (CDN de Vercel Blob). */
@@ -46,7 +47,7 @@ export async function deleteDrawing(keyOrUrl: string | string[]): Promise<void> 
 
 /** True si la URL apunta a nuestro almacén de Vercel Blob (evita borrar URLs externas/data-URI). */
 export function isBlobUrl(url: string | null | undefined): boolean {
-    return !!url && url.includes(".blob.vercel-storage.com");
+    return isOwnBlobUrl(url);
 }
 
 /** Construye la key canónica de un dibujo dentro de un evento. */

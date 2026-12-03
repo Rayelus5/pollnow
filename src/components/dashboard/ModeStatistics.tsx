@@ -5,6 +5,7 @@ import { Lock, TrendingUp, Users, ListOrdered, CircleHelp, Brush, ThumbsUp, Thum
 import { motion, AnimatePresence } from "framer-motion";
 import type { ModeStats, Voter } from "@/app/lib/stats-actions";
 import ImageWithSkeleton from "@/components/ui/ImageWithSkeleton";
+import ImageFallback from "@/components/ui/ImageFallback";
 
 function KpiCard({ title, value, icon, subtext }: { title: string; value: string | number; icon: React.ReactNode; subtext?: string }) {
     return (
@@ -263,7 +264,7 @@ export default function ModeStatistics({
                     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                         {stats.top.map((d, i) => (
                             <div key={d.id} className="rounded-xl overflow-hidden border-2 border-white/10 bg-neutral-900 relative">
-                                {d.imageUrl ? <ImageWithSkeleton src={d.imageUrl} alt={`#${i + 1}`} className="w-full aspect-[3/2] object-cover bg-white" skeletonClassName="bg-neutral-300" /> : <div className="w-full aspect-[3/2] bg-neutral-800" />}
+                                {d.imageUrl ? <ImageWithSkeleton src={d.imageUrl} alt={`#${i + 1}`} className="w-full aspect-[3/2] object-cover bg-white" skeletonClassName="bg-neutral-300" /> : <div className="relative w-full aspect-[3/2]"><ImageFallback /></div>}
                                 {canViewVoters && (
                                     <button
                                         onClick={() => setModal({

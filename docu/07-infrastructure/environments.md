@@ -1,6 +1,6 @@
 ---
 title: Variables de entorno
-updated: 2026-05-23
+updated: 2026-12-03
 ---
 
 # Variables de entorno
@@ -53,6 +53,7 @@ exponen al cliente.
 | Variable | Uso |
 |----------|-----|
 | `BLOB_READ_WRITE_TOKEN` | Subida/borrado de dibujos (modo DIBUJO) e imágenes de nominados re-alojadas. En Vercel se autoconfigura al crear un store Blob; en local cópiala del dashboard. |
+| `BLOB_PUBLIC_HOST` | **Opcional.** Host público del store (p. ej. `abc123.public.blob.vercel-storage.com`). Por defecto se deriva del token; defínelo solo si el servidor registra que el host de Blob no coincide. Se usa para aceptar únicamente URLs de **nuestro** store como imagen de nominado y al borrar blobs. |
 
 Ver [event-modes.md](../04-subsystems/event-modes.md) (almacenamiento y limpieza de blobs).
 

@@ -1,6 +1,6 @@
 ---
 title: Puesta en marcha
-updated: 2026-05-22
+updated: 2026-12-03
 ---
 
 # Puesta en marcha
@@ -50,6 +50,7 @@ npx prisma generate    # regenera el cliente Prisma
 | `npm run dev` | Servidor de desarrollo (Turbopack) |
 | `npm run build` | Build de producción |
 | `npm start` | Servidor de producción |
+| `npm test` | Tests unitarios (Jest + ts-jest, `src/__test__`) |
 | `npx prisma studio` | Explorador visual de la BD |
 
 ## Problemas comunes

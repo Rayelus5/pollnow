@@ -22,6 +22,10 @@ import SideRailAds from "@/components/ads/SideRailAds";
 import { Folders, UsersRound, Layers, CircleHelp, Brush } from "lucide-react";
 import clsx from "clsx";
 
+// Las server actions de esta página (p. ej. importar nominados por CSV con sus
+// imágenes) pueden tardar más que el límite por defecto.
+export const maxDuration = 60;
+
 type Props = {
     params: Promise<{ id: string }>;
 };
