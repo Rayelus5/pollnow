@@ -6,6 +6,7 @@ import Credentials from "next-auth/providers/credentials"
 import Google from "next-auth/providers/google"
 import bcrypt from "bcryptjs"
 import { z } from "zod"
+import { isDisposableEmail } from "@/lib/validations"
 
 // Esquema de validación
 const loginSchema = z.object({
@@ -88,6 +89,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     callbacks: {
         // Reutilizamos cualquier callback definido en authConfig (por ejemplo `authorized`)
         ...(authConfig.callbacks ?? {}),
+
+        // Bloquear dominios de correo temporales (Google y credenciales)
+        async signIn({ user }) {
+            if (isDisposableEmail(user?.email)) return "/login?error=AccessDenied";
+            return true;
+        },
 
         // Sobrescribimos jwt para controlar bien el token
         async jwt({ token, user, trigger, session }) {
