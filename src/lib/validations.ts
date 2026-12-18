@@ -8,16 +8,23 @@ const DISPOSABLE_DOMAINS = [
     "10minutemail.com",
     "mailinator.com",
     "throwawaymail.com",
-    "sharklasers.com"
+    "sharklasers.com",
+    "amtyz.my.id"
 ];
+
+// true si el email pertenece a un dominio temporal (o subdominio de uno)
+export function isDisposableEmail(email: string | null | undefined): boolean {
+    const domain = email?.split("@")[1]?.trim().toLowerCase();
+    if (!domain) return false;
+    return DISPOSABLE_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`));
+}
 
 // Validador de Email Seguro
 export const emailSchema = z
     .string()
     .email("Introduce un email válido")
     .refine((email) => {
-        const domain = email.split("@")[1];
-        return !DISPOSABLE_DOMAINS.includes(domain);
+        return !isDisposableEmail(email);
     }, { message: "No se permiten correos temporales." });
 
 // Validador de Contraseña Fuerte

@@ -108,7 +108,12 @@ export default function UserActions({ user, plans }: { user: User; plans: PlanOp
         if (confirmText !== "BORRAR") return;
 
         setLoading(true);
-        await deleteUser(user.id);
+        const res = await deleteUser(user.id);
+        if (res?.error) {
+            setLoading(false);
+            alert(res.error);
+            return;
+        }
         router.push("/admin/users");
     };
 
