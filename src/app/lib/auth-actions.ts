@@ -4,7 +4,10 @@ import { after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
-import { isDisposableEmail, isAllowedEmailDomain, EMAIL_DOMAIN_ERROR } from "@/lib/validations";
+import { isDisposableEmail, isAllowedEmailDomain, EMAIL_DOMAIN_ERROR, hasEmailAlias, EMAIL_ALIAS_ERROR, normalizeEmail } from "@/lib/validations";
+import { rateLimit } from "@/lib/rate-limit-redis";
+import { checkBotId } from "botid/server";
+import { registrationsDisabled, REGISTRATION_CLOSED_ERROR } from "@/lib/registration";
 import { generateVerificationToken, generatePasswordResetToken } from "@/lib/tokens";
 import { sendVerificationEmail, sendPasswordResetEmail } from "@/lib/mail";
 import { signIn, signOut } from "@/auth";
@@ -22,7 +25,8 @@ const registerSchema = z.object({
         .max(15, "Máximo 15 caracteres")
         .regex(strictNameRegex, "Solo minúsculas (a-z), sin espacios"),
     email: z.string().email("Email inválido")
-        .refine((e) => isAllowedEmailDomain(e), EMAIL_DOMAIN_ERROR),
+        .refine((e) => isAllowedEmailDomain(e), EMAIL_DOMAIN_ERROR)
+        .refine((e) => !hasEmailAlias(e), EMAIL_ALIAS_ERROR),
     password: z.string().min(6, "Mínimo 6 caracteres"),
 });
 
@@ -48,6 +52,20 @@ export async function registerUser(
     const email = formData.get('email') as string;
     const password = formData.get('password') as string;
     const cleanName = rawName ? rawName.toLowerCase().trim() : "";
+
+    if (registrationsDisabled()) {
+        return { error: REGISTRATION_CLOSED_ERROR };
+    }
+
+    const { isBot } = await checkBotId();
+    if (isBot) {
+        return { error: "No se pudo completar el registro." };
+    }
+
+    const rl = await rateLimit(`register:${await getServerActionIp()}`, 3, "24 h");
+    if (!rl.allowed) {
+        return { error: "Demasiados intentos, inténtalo más tarde." };
+    }
 
     const validatedFields = registerSchema.safeParse({
         name: cleanName,
@@ -91,10 +109,17 @@ export async function registerUser(
         const randomSuffix = Math.floor(Math.random() * 1000);
         const username = `${data.name}${randomSuffix}`;
 
+        const emailCanonical = normalizeEmail(data.email);
+        const sameMailbox = await prisma.user.findUnique({ where: { emailCanonical }, select: { id: true } });
+        if (sameMailbox) {
+            return { error: "Este email ya está registrado.", values: { name: data.name } };
+        }
+
         const newUser = await prisma.user.create({
             data: {
                 name: data.name,
                 email: data.email,
+                emailCanonical,
                 username,
                 passwordHash: hashedPassword,
                 subscriptionStatus: 'free',
@@ -157,6 +182,11 @@ export async function authenticateCredentials(
     try {
         if (isDisposableEmail(email)) {
             return { error: "No se permiten correos temporales." };
+        }
+
+        const rl = await rateLimit(`login:${await getServerActionIp()}`, 10, "10 m");
+        if (!rl.allowed) {
+            return { error: "Demasiados intentos, inténtalo más tarde.", values: { email } };
         }
 
         // VERIFICACIÓN PREVIA: ¿Es cuenta de Google?

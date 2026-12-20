@@ -34,7 +34,16 @@ export default async function AdminUsersPage({
         ];
     }
 
-    if (roleFilter && roleFilter !== "ALL") {
+    if (roleFilter === "SUSPECT") {
+        // Sospechosos: alias (+), o sin verificar con más de 24 h
+        const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+        const suspect = [
+            { email: { contains: "+" } },
+            { emailVerified: null, passwordHash: { not: null }, createdAt: { lt: dayAgo } },
+        ];
+        whereClause.AND = [...(whereClause.OR ? [{ OR: whereClause.OR }] : []), { OR: suspect }];
+        delete whereClause.OR;
+    } else if (roleFilter && roleFilter !== "ALL") {
         whereClause.role = roleFilter;
     }
 
@@ -103,6 +112,7 @@ export default async function AdminUsersPage({
                         <FilterLink role="ALL" current={roleFilter} label="Todos" />
                         <FilterLink role="ADMIN" current={roleFilter} label="Admins" />
                         <FilterLink role="USER" current={roleFilter} label="Usuarios" />
+                        <FilterLink role="SUSPECT" current={roleFilter} label="Sospechosos" />
                     </div>
                 </div>
             </div>

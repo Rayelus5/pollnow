@@ -93,6 +93,7 @@ model User {
   name                 String
   username             String    @unique
   email                String    @unique
+  emailCanonical       String?   @unique // email normalizado (sin alias ni puntos en Gmail)
   emailVerified        DateTime?
   passwordHash         String?
   image                String?

@@ -6,7 +6,8 @@ import Credentials from "next-auth/providers/credentials"
 import Google from "next-auth/providers/google"
 import bcrypt from "bcryptjs"
 import { z } from "zod"
-import { isDisposableEmail, isAllowedEmailDomain } from "@/lib/validations"
+import { isDisposableEmail, isAllowedEmailDomain, hasEmailAlias, normalizeEmail } from "@/lib/validations"
+import { registrationsDisabled } from "@/lib/registration"
 
 // Esquema de validación
 const loginSchema = z.object({
@@ -94,11 +95,21 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         async signIn({ user, account }) {
             if (isDisposableEmail(user?.email)) return "/login?error=AccessDenied";
             // Alta nueva vía Google: solo proveedores aceptados
-            if (account?.provider === "google" && !isAllowedEmailDomain(user?.email)) {
-                const existing = user?.email
-                    ? await prisma.user.findUnique({ where: { email: user.email }, select: { id: true } })
+            if (account?.provider === "google") {
+                const email = user?.email;
+                const existing = email
+                    ? await prisma.user.findUnique({ where: { email }, select: { id: true } })
                     : null;
-                if (!existing) return "/login?error=AccessDenied";
+                if (!existing) {
+                    if (!email || registrationsDisabled() || !isAllowedEmailDomain(email) || hasEmailAlias(email)) {
+                        return "/login?error=AccessDenied";
+                    }
+                    const sameMailbox = await prisma.user.findUnique({
+                        where: { emailCanonical: normalizeEmail(email) },
+                        select: { id: true },
+                    });
+                    if (sameMailbox) return "/login?error=AccessDenied";
+                }
             }
             return true;
         },
@@ -177,6 +188,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         // Los usuarios de credenciales reciben el bono en registerUser (auth-actions.ts)
         async createUser({ user }) {
             if (!user.id) return;
+            if (user.email) {
+                await prisma.user
+                    .update({ where: { id: user.id }, data: { emailCanonical: normalizeEmail(user.email) } })
+                    .catch((e) => console.error("[auth] createUser emailCanonical error:", e));
+            }
             try {
                 const promo = await prisma.promotionConfig.findUnique({ where: { id: "singleton" } });
                 if (promo?.isActive) {
