@@ -6,7 +6,7 @@ import Credentials from "next-auth/providers/credentials"
 import Google from "next-auth/providers/google"
 import bcrypt from "bcryptjs"
 import { z } from "zod"
-import { isDisposableEmail } from "@/lib/validations"
+import { isDisposableEmail, isAllowedEmailDomain } from "@/lib/validations"
 
 // Esquema de validación
 const loginSchema = z.object({
@@ -91,8 +91,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         ...(authConfig.callbacks ?? {}),
 
         // Bloquear dominios de correo temporales (Google y credenciales)
-        async signIn({ user }) {
+        async signIn({ user, account }) {
             if (isDisposableEmail(user?.email)) return "/login?error=AccessDenied";
+            // Alta nueva vía Google: solo proveedores aceptados
+            if (account?.provider === "google" && !isAllowedEmailDomain(user?.email)) {
+                const existing = user?.email
+                    ? await prisma.user.findUnique({ where: { email: user.email }, select: { id: true } })
+                    : null;
+                if (!existing) return "/login?error=AccessDenied";
+            }
             return true;
         },
 

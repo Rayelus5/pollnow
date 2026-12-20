@@ -4,7 +4,7 @@ import { after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
-import { isDisposableEmail } from "@/lib/validations";
+import { isDisposableEmail, isAllowedEmailDomain, EMAIL_DOMAIN_ERROR } from "@/lib/validations";
 import { generateVerificationToken, generatePasswordResetToken } from "@/lib/tokens";
 import { sendVerificationEmail, sendPasswordResetEmail } from "@/lib/mail";
 import { signIn, signOut } from "@/auth";
@@ -22,7 +22,7 @@ const registerSchema = z.object({
         .max(15, "Máximo 15 caracteres")
         .regex(strictNameRegex, "Solo minúsculas (a-z), sin espacios"),
     email: z.string().email("Email inválido")
-        .refine((e) => !isDisposableEmail(e), "No se permiten correos temporales."),
+        .refine((e) => isAllowedEmailDomain(e), EMAIL_DOMAIN_ERROR),
     password: z.string().min(6, "Mínimo 6 caracteres"),
 });
 

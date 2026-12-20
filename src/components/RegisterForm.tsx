@@ -72,6 +72,7 @@ export default function RegisterForm() {
                     defaultValue={state && 'values' in state ? (state.values?.email ?? '') : ''}
                     className="w-full p-4 rounded-xl bg-white/5 border-2 border-white/20 text-white placeholder-gray-600 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all"
                 />
+                <p className="text-xs text-gray-500 ml-1">Gmail, Outlook, Hotmail, iCloud, Proton, Yahoo…</p>
             </div>
 
             <div className="space-y-2">
