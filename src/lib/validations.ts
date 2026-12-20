@@ -40,13 +40,33 @@ export function isAllowedEmailDomain(email: string | null | undefined): boolean 
 
 export const EMAIL_DOMAIN_ERROR = "Usa un correo de un proveedor habitual (Gmail, Outlook, Proton…).";
 
+// Forma canónica del buzón: sin alias (+...) y, en Gmail, sin puntos.
+// Sirve para detectar varias cuentas sobre el mismo buzón real.
+export function normalizeEmail(email: string): string {
+    const [rawLocal = "", rawDomain = ""] = email.trim().toLowerCase().split("@");
+    let local = rawLocal.split("+")[0];
+    let domain = rawDomain;
+    if (domain === "gmail.com" || domain === "googlemail.com") {
+        local = local.replace(/\./g, "");
+        domain = "gmail.com";
+    }
+    return `${local}@${domain}`;
+}
+
+export function hasEmailAlias(email: string | null | undefined): boolean {
+    return (email?.split("@")[0] ?? "").includes("+");
+}
+
+export const EMAIL_ALIAS_ERROR = "Usa tu dirección principal, sin alias (+).";
+
 // Validador de Email Seguro
 export const emailSchema = z
     .string()
     .email("Introduce un email válido")
     .refine((email) => {
         return isAllowedEmailDomain(email);
-    }, { message: EMAIL_DOMAIN_ERROR });
+    }, { message: EMAIL_DOMAIN_ERROR })
+    .refine((email) => !hasEmailAlias(email), { message: EMAIL_ALIAS_ERROR });
 
 // Validador de Contraseña Fuerte
 // - Mínimo 8 caracteres

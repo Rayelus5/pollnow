@@ -1,5 +1,7 @@
 'use server';
 
+import { deleteUsersWithDependencies } from "@/lib/user-deletion";
+
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath, revalidateTag } from "next/cache";
@@ -142,27 +144,8 @@ export async function deleteUser(userId: string) {
     // Recoger blobs (dibujos + nominados re-alojados) de TODOS sus eventos antes del cascade
     const blobUrls = await collectEventBlobUrls({ userId });
 
-    // Varias relaciones con User/Event no tienen onDelete: Cascade (Restrict por defecto),
-    // así que borramos explícitamente las dependencias antes del usuario.
     try {
-        const events = await prisma.event.findMany({ where: { userId }, select: { id: true } });
-        const eventIds = events.map((e) => e.id);
-
-        await prisma.$transaction([
-            prisma.revenuePayment.deleteMany({ where: { OR: [{ userId }, { eventId: { in: eventIds } }] } }),
-            prisma.report.deleteMany({ where: { OR: [{ reporterId: userId }, { eventId: { in: eventIds } }] } }),
-            prisma.moderationLog.deleteMany({ where: { adminId: userId } }),
-            prisma.moderationLog.updateMany({ where: { eventId: { in: eventIds } }, data: { eventId: null } }),
-            prisma.notification.deleteMany({ where: { adminUserId: userId } }),
-            prisma.notification.updateMany({ where: { userId }, data: { userId: null } }),
-            prisma.collaboratorInvitation.deleteMany({ where: { OR: [{ invitedById: userId }, { invitedUserId: userId }] } }),
-            prisma.chatMessage.deleteMany({ where: { senderId: userId } }),
-            prisma.supportChat.deleteMany({ where: { userId } }),
-            prisma.vote.updateMany({ where: { userId }, data: { userId: null } }),
-            prisma.raffle.updateMany({ where: { winnerId: userId }, data: { winnerId: null } }),
-            prisma.event.deleteMany({ where: { userId } }),
-            prisma.user.delete({ where: { id: userId } }),
-        ]);
+        await deleteUsersWithDependencies([userId]);
     } catch (error) {
         console.error("deleteUser failed:", error);
         return { error: "No se pudo eliminar el usuario. Revisa los logs del servidor." };

@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
 import { rateLimit, tooManyRequests } from "@/lib/rate-limit-redis";
+import { deleteUsersWithDependencies } from "@/lib/user-deletion";
 import { collectEventBlobUrls, deleteBlobsBatched } from "@/lib/blob-cleanup";
 
 export async function POST(req: Request) {
@@ -31,7 +32,7 @@ export async function POST(req: Request) {
         if (action === "delete") {
             // Recoger blobs (dibujos + nominados re-alojados) antes del cascade
             const blobUrls = await collectEventBlobUrls({ userIds: ids });
-            await prisma.user.deleteMany({ where: { id: { in: ids } } });
+            await deleteUsersWithDependencies(ids);
             await deleteBlobsBatched(blobUrls);
             return NextResponse.json({ success: true });
         }
