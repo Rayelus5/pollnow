@@ -9,8 +9,20 @@ const DISPOSABLE_DOMAINS = [
     "mailinator.com",
     "throwawaymail.com",
     "sharklasers.com",
-    "amtyz.my.id"
+    "amtyz.my.id",
+    "euploading.com"
 ];
+
+// Proveedores de correo aceptados para registros nuevos
+const ALLOWED_EMAIL_DOMAINS = new Set([
+    "gmail.com", "googlemail.com",
+    "outlook.com", "outlook.es", "hotmail.com", "hotmail.es", "live.com", "live.es", "msn.com",
+    "yahoo.com", "yahoo.es", "ymail.com",
+    "icloud.com", "me.com", "mac.com",
+    "proton.me", "protonmail.com", "pm.me",
+    "gmx.com", "gmx.es", "gmx.net",
+    "aol.com", "zoho.com", "tutanota.com", "tuta.io", "yandex.com",
+]);
 
 // true si el email pertenece a un dominio temporal (o subdominio de uno)
 export function isDisposableEmail(email: string | null | undefined): boolean {
@@ -19,13 +31,22 @@ export function isDisposableEmail(email: string | null | undefined): boolean {
     return DISPOSABLE_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`));
 }
 
+// true si el email es de un proveedor aceptado (dominio exacto, sin subdominios)
+export function isAllowedEmailDomain(email: string | null | undefined): boolean {
+    const domain = email?.split("@")[1]?.trim().toLowerCase();
+    if (!domain || isDisposableEmail(email)) return false;
+    return ALLOWED_EMAIL_DOMAINS.has(domain);
+}
+
+export const EMAIL_DOMAIN_ERROR = "Usa un correo de un proveedor habitual (Gmail, Outlook, Proton…).";
+
 // Validador de Email Seguro
 export const emailSchema = z
     .string()
     .email("Introduce un email válido")
     .refine((email) => {
-        return !isDisposableEmail(email);
-    }, { message: "No se permiten correos temporales." });
+        return isAllowedEmailDomain(email);
+    }, { message: EMAIL_DOMAIN_ERROR });
 
 // Validador de Contraseña Fuerte
 // - Mínimo 8 caracteres
