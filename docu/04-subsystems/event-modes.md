@@ -159,12 +159,12 @@ npx dotenv -e .env -- node scripts/repair-participant-images.mjs --base https://
 ### Presentación: `next/image`
 
 `src/components/ui/ImageWithSkeleton.tsx` usa `next/image` (`fill` + `sizes`) en vez de un
-`<img>` plano, con skeleton/fade-in propio. Esto activa `srcset` responsivo, negociación
-automática AVIF/WebP y caché en el edge de Vercel Image Optimization (no cuenta como "Fast
-Origin Transfer", a diferencia del HTML generado por SSR). El dominio de Blob
-(`*.public.blob.vercel-storage.com`) está whitelisted en `next.config.ts`
-(`images.remotePatterns`, desde `src/lib/image-hosts.ts`). Las imágenes legacy en base64
-(`data:...`) o de hosts no configurados se sirven con `unoptimized` para no romper el render.
+`<img>` plano, con skeleton/fade-in propio. El optimizador de Vercel está **desactivado**
+globalmente (`images.unoptimized: true` en `next.config.ts`) porque el plan Hobby limita las
+transformaciones a 5.000 cada 30 días y al agotarlas las imágenes dejaban de verse. No se pierde
+mucho: las imágenes de nominados y avatares ya se guardan optimizadas al subirlas (WebP ≤1024 px),
+así que se sirven tal cual desde Blob. `images.remotePatterns` (desde `src/lib/image-hosts.ts`) y
+los `unoptimized` por componente se mantienen por si se reactiva el optimizador.
 Si una imagen falla (o no hay `src`) se muestra `ImageFallback` (icono `ImageOff` proporcional
 al contenedor); el componente se reinicia al cambiar `src`.
 
