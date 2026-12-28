@@ -22,6 +22,9 @@ const nextConfig = {
 
   // 2. NUEVA CONFIGURACIÓN DE IMÁGENES
   images: {
+    // Sin optimizador de Vercel (límite de transformaciones del plan): las imágenes
+    // de nominados y avatares ya se guardan optimizadas al subirlas (WebP ≤1024px).
+    unoptimized: true,
     // Permitir SVGs (DiceBear usa SVGs)
     dangerouslyAllowSVG: true,
     contentDispositionType: 'attachment',
